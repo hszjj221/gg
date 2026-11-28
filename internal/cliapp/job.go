@@ -13,6 +13,7 @@ import (
 	"github.com/hszjj221/gg/internal/app"
 	"github.com/hszjj221/gg/internal/bootstrap"
 	"github.com/hszjj221/gg/internal/config"
+	"github.com/hszjj221/gg/internal/memory"
 	"github.com/hszjj221/gg/internal/pidfile"
 	"github.com/hszjj221/gg/internal/proactive"
 	"github.com/hszjj221/gg/internal/scheduler"
@@ -398,6 +399,21 @@ func runJobRun(ctx context.Context, cfg config.Config, options Options, store *s
 			return 1
 		}
 	}
+	reg, err := workspace.Load(cfg.HomeDir)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fallback, found := reg.FindByRoot(cfg.CWD)
+	if !found {
+		fallback.Root = cfg.CWD
+	}
+	ws, err := job.ResolveWorkspace(reg, fallback)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	cfg.CWD = ws.Root
 	personal, notice, err := app.SetupPersonal(cfg)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -406,7 +422,7 @@ func runJobRun(ctx context.Context, cfg config.Config, options Options, store *s
 	if notice != "" {
 		fmt.Fprintln(stderr, "note: "+notice)
 	}
-	skillSet, err := bootstrap.LoadSkills(cfg.CWD, options.HomeDir, options.NoSkills)
+	skillSet, err := bootstrap.LoadSkills(cfg.CWD, cfg.HomeDir, options.NoSkills)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -417,9 +433,19 @@ func runJobRun(ctx context.Context, cfg config.Config, options Options, store *s
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	if ws.ID != "" {
+		if err := sessionStore.SetWorkspaceID(ws.ID); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
 	if err := sessionStore.AppendName(fmt.Sprintf("scheduler/%s-manual-%s", job.Name, time.Now().Format("20060102-150405"))); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
+	}
+	memoryStore := memory.StoreAPI(personal.Store)
+	if ws.ID != "" {
+		memoryStore = memory.NewOverlay(memory.OverlayDir(ws.Root), personal.Store)
 	}
 	providerFactory := bootstrap.ProviderFactory(options.ProviderFactory)
 	executor, err := app.NewSessionService(app.Options{
@@ -427,7 +453,7 @@ func runJobRun(ctx context.Context, cfg config.Config, options Options, store *s
 		ProviderFactory: providerFactory,
 		Skills:          skillSet,
 		Profile:         personal.Profile,
-		MemoryStore:     workspaceMemoryStore(cfg, personal.Store),
+		MemoryStore:     memoryStore,
 		Log:             options.Log,
 	}, sessionStore, sessionStore.State(), cfg.Selection)
 	if err != nil {

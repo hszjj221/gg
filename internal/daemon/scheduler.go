@@ -13,7 +13,6 @@ import (
 	"github.com/hszjj221/gg/internal/config"
 	"github.com/hszjj221/gg/internal/proactive"
 	"github.com/hszjj221/gg/internal/scheduler"
-	"github.com/hszjj221/gg/internal/workspace"
 )
 
 // daemonJobExecutor runs local digests or agent turns. Agent firings get a
@@ -41,7 +40,11 @@ func (e *daemonJobExecutor) Execute(ctx context.Context, job scheduler.Job) (str
 	firedAt := time.Now()
 	name := fmt.Sprintf("scheduler/%s-%s", sanitizeJobName(job.Name), firedAt.Format("20060102-150405"))
 	e.logger.Info("scheduled job started", "job", job.Name, "session", name)
-	snap, err := e.rt.CreateSessionInWorkspaceWithProfile(name, resolveJobWorkspaceRef(job, e.rt.WorkspaceRegistry()), job.Profile)
+	ws, err := job.ResolveWorkspace(e.rt.WorkspaceRegistry(), e.rt.DefaultWorkspace())
+	if err != nil {
+		return "", "", fmt.Errorf("create scheduler session: %w", err)
+	}
+	snap, err := e.rt.CreateSessionInWorkspaceWithProfile(name, ws.ID, job.Profile)
 	if err != nil {
 		return "", "", fmt.Errorf("create scheduler session: %w", err)
 	}
@@ -56,23 +59,6 @@ func (e *daemonJobExecutor) Execute(ctx context.Context, job scheduler.Job) (str
 	}
 	e.logger.Info("scheduled job finished", "job", job.Name, "session", name)
 	return strings.TrimSpace(result.Content), snap.SessionPath, nil
-}
-
-// resolveJobWorkspaceRef picks the workspace a scheduled job runs in: the
-// job's bound workspace ID first, then a legacy match of its recorded
-// working directory against the registry, then "" — which
-// CreateSessionInWorkspace interprets as the default workspace, where all
-// jobs created before workspace binding landed.
-func resolveJobWorkspaceRef(job scheduler.Job, reg *workspace.Registry) string {
-	if job.WorkspaceID != "" {
-		return job.WorkspaceID
-	}
-	if job.Workspace != "" {
-		if ws, ok := reg.FindByRoot(job.Workspace); ok {
-			return ws.ID
-		}
-	}
-	return ""
 }
 
 // startScheduler loads persisted jobs and runs the scheduling loop in the

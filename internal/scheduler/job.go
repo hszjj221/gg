@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hszjj221/gg/internal/config"
+	"github.com/hszjj221/gg/internal/workspace"
 	"github.com/robfig/cron/v3"
 )
 
@@ -37,8 +38,8 @@ type Job struct {
 	Timezone        string `json:"timezone"`
 	Workspace       string `json:"workspace,omitempty"` // workspace dir the job was created from (legacy; kept for jobs created before workspace IDs were bound)
 	// WorkspaceID is the stable workspace the job runs in. It takes
-	// precedence over Workspace; empty means "the default workspace"
-	// (jobs created before workspace binding existed).
+	// precedence over the legacy Workspace directory. Only an unbound job
+	// falls back to the execution host's default workspace.
 	WorkspaceID   string        `json:"workspace_id,omitempty"`
 	Enabled       bool          `json:"enabled"`
 	AllowOrdinary bool          `json:"auto_approve"`
@@ -69,6 +70,23 @@ func (j Job) AgentPrompt(firedAt time.Time) string {
 	}
 	return fmt.Sprintf("[%s. You are running unattended: no human will see approval prompts, so only tools permitted by policy will execute. Complete the task and finish with %s.]\n\n%s",
 		trigger, summary, j.Prompt)
+}
+
+// ResolveWorkspace selects the stable binding, then a registered legacy
+// directory, then the host's fallback. An explicit ID must still exist.
+func (j Job) ResolveWorkspace(reg *workspace.Registry, fallback workspace.Workspace) (workspace.Workspace, error) {
+	if j.WorkspaceID != "" {
+		if ws, ok := reg.FindByID(j.WorkspaceID); ok {
+			return ws, nil
+		}
+		return workspace.Workspace{}, fmt.Errorf("workspace %q not found", j.WorkspaceID)
+	}
+	if j.Workspace != "" {
+		if ws, ok := reg.FindByRoot(j.Workspace); ok {
+			return ws, nil
+		}
+	}
+	return fallback, nil
 }
 
 // RunRecord is an append-only log entry for one job execution.

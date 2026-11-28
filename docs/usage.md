@@ -256,7 +256,7 @@ Jobs fire only while `ggd` is alive (Linux and macOS). `ggd --no-scheduler` disa
 
 Unattended runs deny approval-gated tools. `--allow-all` on `job add` opts that job in. Dangerous shell commands are denied even then. Cron is five fields at minute resolution. `--timezone` is an IANA name (profile timezone, then local). A daemon restart does not catch up missed cron firings. A past-due one-shot that never ran fires once on startup.
 
-A job is bound to the workspace where it was created (`gg job show`). A daemon fires jobs for its own workspace. Run one `ggd` per scheduler directory.
+An agent job is bound to the workspace where it was created (`gg job show`). Both daemon firings and `gg job run` use that workspace. An unbound legacy job uses the daemon’s default workspace or the manual command’s current directory. Run one `ggd` per scheduler directory.
 
 ```bash
 gg job list [--all]

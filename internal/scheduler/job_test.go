@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hszjj221/gg/internal/workspace"
 )
 
 func TestJobProactiveDigest(t *testing.T) {
@@ -292,5 +294,45 @@ func TestJobAgentPromptUsesTriggerAndTimezone(t *testing.T) {
 		if got := job.AgentPrompt(tc.firedAt); got != tc.want {
 			t.Errorf("prompt for %v = %q, want %q", tc.firedAt, got, tc.want)
 		}
+	}
+}
+
+func TestJobResolveWorkspace(t *testing.T) {
+	reg, err := workspace.Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fallback, err := reg.Add("default", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := reg.Add("legacy", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Add("w_missing", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		job  Job
+		want workspace.Workspace
+	}{
+		{"id wins", Job{WorkspaceID: fallback.ID, Workspace: legacy.Root}, fallback},
+		{"id only", Job{WorkspaceID: legacy.ID}, legacy},
+		{"legacy root", Job{Workspace: legacy.Root}, legacy},
+		{"unknown root", Job{Workspace: t.TempDir()}, fallback},
+		{"no binding", Job{}, fallback},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := tc.job.ResolveWorkspace(reg, fallback)
+			if err != nil || got != tc.want {
+				t.Fatalf("ResolveWorkspace(%+v) = %+v, %v, want %+v", tc.job, got, err, tc.want)
+			}
+		})
+	}
+	job := Job{WorkspaceID: "w_missing", Workspace: legacy.Root}
+	if _, err := job.ResolveWorkspace(reg, fallback); err == nil || !strings.Contains(err.Error(), job.WorkspaceID) {
+		t.Fatalf("missing ID with matching workspace name: %v", err)
 	}
 }

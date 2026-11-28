@@ -32,6 +32,10 @@ func TestDaemonJobExecutorProfile(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			target, err := reg.Add("job-workspace", t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
 			provider := &jobProfileProvider{}
 			var profiles []string
 			rt, err := app.NewRuntime(app.RuntimeOptions{
@@ -50,7 +54,7 @@ func TestDaemonJobExecutorProfile(t *testing.T) {
 			}
 			defer rt.Close(context.Background())
 			executor := &daemonJobExecutor{rt: rt, logger: testStdinLogger()}
-			summary, path, err := executor.Execute(context.Background(), scheduler.Job{Name: "profile", Profile: tc.profile, Prompt: "say hi"})
+			summary, path, err := executor.Execute(context.Background(), scheduler.Job{Name: "profile", Profile: tc.profile, Prompt: "say hi", WorkspaceID: target.ID, Workspace: root})
 			if tc.want == "" {
 				if err == nil || !strings.Contains(err.Error(), "profile must be coding or personal") || len(profiles) != 0 {
 					t.Fatalf("invalid profile: err=%v, provider profiles=%q", err, profiles)
@@ -62,6 +66,13 @@ func TestDaemonJobExecutorProfile(t *testing.T) {
 			}
 			if summary != "done" || path == "" {
 				t.Fatalf("summary/path = %q/%q", summary, path)
+			}
+			loaded, err := session.Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if loaded.Header.WorkspaceID != target.ID || loaded.Header.CWD != target.Root {
+				t.Fatalf("scheduled job created a session outside its bound workspace: %+v", loaded.Header)
 			}
 			if len(profiles) != 1 || profiles[0] != tc.want {
 				t.Fatalf("provider profiles = %q, want [%s]", profiles, tc.want)
@@ -187,44 +198,5 @@ func TestSanitizeJobName(t *testing.T) {
 	long := "abcdefghijklmnopqrstuvwxyz-0123456789-extra"
 	if got := sanitizeJobName(long); len(got) != 32 {
 		t.Errorf("long name not truncated to 32: %q", got)
-	}
-}
-
-func TestResolveJobWorkspaceRef(t *testing.T) {
-	home := t.TempDir()
-	legacyDir := t.TempDir()
-	reg, err := workspace.Load(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ws, err := reg.Add("legacy", legacyDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := reg.Save(); err != nil {
-		t.Fatal(err)
-	}
-
-	cases := []struct {
-		name string
-		job  scheduler.Job
-		want string
-	}{
-		// WorkspaceID wins over the legacy dir.
-		{"id wins", scheduler.Job{WorkspaceID: "w_explicit", Workspace: legacyDir}, "w_explicit"},
-		{"id only", scheduler.Job{WorkspaceID: "w_explicit"}, "w_explicit"},
-		// Legacy dir resolves through the registry.
-		{"legacy dir", scheduler.Job{Workspace: legacyDir}, ws.ID},
-		// Unknown legacy dir falls back to default.
-		{"unknown dir", scheduler.Job{Workspace: t.TempDir()}, ""},
-		// Pre-P2 jobs (no binding at all) land in the default workspace.
-		{"no binding", scheduler.Job{}, ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := resolveJobWorkspaceRef(tc.job, reg); got != tc.want {
-				t.Fatalf("resolveJobWorkspaceRef(%+v) = %q, want %q", tc.job, got, tc.want)
-			}
-		})
 	}
 }

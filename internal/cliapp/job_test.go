@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/hszjj221/gg/internal/cli"
 	"github.com/hszjj221/gg/internal/config"
 	"github.com/hszjj221/gg/internal/scheduler"
+	"github.com/hszjj221/gg/internal/session"
 	"github.com/hszjj221/gg/internal/workspace"
 )
 
@@ -724,5 +726,109 @@ func TestJobAddBindsWorkspaceID(t *testing.T) {
 	// The legacy dir field is still recorded alongside the ID.
 	if jobs[0].Workspace != dir {
 		t.Fatalf("Workspace = %q, want legacy dir %q", jobs[0].Workspace, dir)
+	}
+}
+
+func TestManualJobRunUsesWorkspaceBinding(t *testing.T) {
+	t.Setenv("GG_SESSION_DIR", "")
+	for _, tc := range []struct {
+		name    string
+		binding string
+	}{
+		{name: "stable id wins over legacy path", binding: "id"},
+		{name: "legacy registered root", binding: "legacy"},
+		{name: "unregistered legacy root uses caller", binding: "unknown root"},
+		{name: "unbound job uses caller", binding: "unbound"},
+		{name: "missing stable id fails without legacy fallback", binding: "missing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller, project := t.TempDir(), t.TempDir()
+			for root, marker := range map[string]string{
+				caller:  "caller_workspace_instructions",
+				project: "job_workspace_instructions",
+			} {
+				if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte(marker), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var stdout, stderr strings.Builder
+			opts := jobTestOptions(caller, &stdout, &stderr)
+			callerWorkspace, _, err := workspace.EnsureDefaultWorkspace(opts.HomeDir, caller)
+			if err != nil {
+				t.Fatal(err)
+			}
+			projectWorkspace, _, err := workspace.EnsureDefaultWorkspace(opts.HomeDir, project)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := resolveJobTestConfig(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			store, err := scheduler.Open(cfg.Scheduler.Dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			job := scheduler.Job{
+				ID: "job-workspace", Name: "check workspace", Kind: scheduler.KindOnce,
+				Schedule: time.Now().Add(time.Hour).Format(time.RFC3339),
+				Prompt:   "check workspace", Workspace: project,
+			}
+			wantRoot, wantID := projectWorkspace.Root, projectWorkspace.ID
+			switch tc.binding {
+			case "id":
+				job.WorkspaceID, job.Workspace = projectWorkspace.ID, caller
+			case "unknown root":
+				job.Workspace = t.TempDir()
+				wantRoot, wantID = callerWorkspace.Root, callerWorkspace.ID
+			case "unbound":
+				job.Workspace = ""
+				wantRoot, wantID = callerWorkspace.Root, callerWorkspace.ID
+			case "missing":
+				job.WorkspaceID = "w_missing"
+			}
+			if err := store.Update(func(jobs *[]scheduler.Job) error {
+				*jobs = append(*jobs, job)
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var providerCWD string
+			provider := &appFakeProvider{}
+			opts.ProviderFactory = func(cfg config.Config) agent.Provider {
+				providerCWD = cfg.CWD
+				return provider
+			}
+			code := Run(context.Background(), []string{"job", "run", job.ID}, opts)
+			if tc.binding == "missing" {
+				if code == 0 || providerCWD != "" || !strings.Contains(stderr.String(), "w_missing") {
+					t.Fatalf("removed workspace: exit %d, provider cwd %q, stderr %q", code, providerCWD, stderr.String())
+				}
+				return
+			}
+			if code != 0 || providerCWD != wantRoot {
+				t.Fatalf("exit %d, provider cwd %q, want %q, stderr %q", code, providerCWD, wantRoot, stderr.String())
+			}
+			wantInstructions := "job_workspace_instructions"
+			if wantID == callerWorkspace.ID {
+				wantInstructions = "caller_workspace_instructions"
+			}
+			if len(provider.requests) != 1 || !slices.ContainsFunc(provider.requests[0].Messages, func(message agent.Message) bool {
+				return message.Role == agent.RoleSystem && strings.Contains(message.Content, wantInstructions)
+			}) {
+				t.Fatalf("model request did not use workspace instructions %q", wantInstructions)
+			}
+			runs, err := store.ReadRuns(0)
+			if err != nil || len(runs) != 1 || runs[0].Status != "ok" {
+				t.Fatalf("run history = %+v, %v", runs, err)
+			}
+			loaded, err := session.Load(runs[0].SessionPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if loaded.Header.CWD != wantRoot || loaded.Header.WorkspaceID != wantID {
+				t.Fatalf("session workspace: cwd %q id %q, want %q %q", loaded.Header.CWD, loaded.Header.WorkspaceID, wantRoot, wantID)
+			}
+		})
 	}
 }

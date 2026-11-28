@@ -40,7 +40,7 @@ flowchart LR
 | 工作区 | `workspace.Registry` | 本地注册表和绑定的稳定 ID；应用 runtime 持有按工作区分配的服务缓存。 |
 | 配置与 Profile | `config.Resolve`、`config.ParseProfile` | 文件、环境变量和启动参数在入口解析。应用 registry 负责 profile 能力选择，prompt 负责系统指令。P4e 创建会话的覆盖项按已发布行为只存内存。 |
 | 权限与身份 | `agent` 审批 pipeline、`standingauth`、各入口 approver | 工具描述风险及后果，核心执行门禁。standing grant 的存储、匹配和审计在 standingauth。HTTP Bearer 和 Electron IPC 是独立的客户端访问边界。 |
-| 定时与主动行为 | `scheduler`、`proactive` | scheduler 持有任务定义、调度时间和运行记录。proactive 持有本地摘要决策和数据读取。手动和 daemon 的 agent firing 仍有各自的宿主编排。 |
+| 定时与主动行为 | `scheduler`、`proactive` | scheduler 持有任务定义、工作区绑定规则、调度时间和运行记录。proactive 持有本地摘要决策和数据读取。手动和 daemon 的 agent firing 仍有各自的宿主编排。 |
 | 画像、记忆、知识库 | `userprofile`、`memory`、`kb` | 用户画像和项目/全局记忆由各自存储读写；KB 保存索引和嵌入信息。provider 收到的是应用构造的快照。 |
 | 文档产物与文件库 | `artifact`、`library`、`app.PublishArtifact` | 各自维护元数据。应用发布流程负责版本检查及失败补偿。 |
 | 连接器、媒体和外部交互 | `connector`、`connector/google`、`mcp`、`browser`、`media`、`telegram` | OAuth token 及刷新归连接器；每会话 MCP、Chromium 和媒体客户端由工具资源所有者管理；Telegram 持有轮询偏移与会话映射。 |

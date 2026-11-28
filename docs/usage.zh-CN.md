@@ -244,7 +244,7 @@ gg job add --in 20m --name "soon" "Check the build"
 
 无人值守运行会拒绝需要审批的工具。`job add` 时的 `--allow-all` 让该任务选择放行。危险 shell 命令即使这样也会被拒绝。cron 是分钟级的 5 个字段。`--timezone` 是 IANA 时区名（先用画像里的时区，再使用本地时区）。daemon 重启不会补跑错过的 cron。已过期、从未运行过的一次性任务会在启动时触发一次。
 
-任务绑定在创建它的工作区（`gg job show`）。daemon 只触发自己工作区的任务。每个 scheduler 目录只跑一个 `ggd`。
+Agent 任务绑定在创建它的工作区（`gg job show`）。daemon 触发和 `gg job run` 都在绑定的工作区执行。旧任务没有绑定时，自动执行使用 daemon 的默认工作区，手动执行使用命令的当前目录。每个 scheduler 目录只跑一个 `ggd`。
 
 ```bash
 gg job list [--all]
