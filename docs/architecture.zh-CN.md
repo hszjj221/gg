@@ -36,7 +36,7 @@ flowchart LR
 | `internal/scheduler` | Cron/单次任务定义、文件锁保护的 JSON 存储（`~/.gg/scheduler/`）、触发循环、无人值守审批策略。daemon 提供 `Executor`；核心除了 approver 类型外绝不 import agent 运行时。 |
 | `internal/artifact` | 版本化的 agent 产出物：`~/.gg/artifacts/<id>/` 放 `artifact.json` 加不可变的 `v1.md`、`v2.md`……创建/版本/发布/删除；支持 markdown 和 HTML 类型；owner-only 权限（文件 0600、目录 0700）。版本分配和发布标记用 `artifacts.lock` 上的 flock 串行化。 |
 | `internal/library` | 用户的精选文件集（`~/.gg/library/`）：扁平文件 + `index.json`（`id`、`name`、`source`、`size`、`added_at`）。接受上传（`Add`）和内存内容（`AddBytes`，artifact 发布时用）。修改用 `library.lock` 上的 flock 串行化；`index.json` 是保留名，冲突检测大小写不敏感。 |
-| `internal/filelock` | 跨进程独占文件锁（flock），供 artifact 和 library 存储共用；不支持 flock 的平台显式报错。 |
+| `internal/filelock` | 跨进程独占文件锁（flock），支持存储用的阻塞锁、daemon 实例用的非阻塞锁；不支持 flock 的平台显式报错。 |
 | `internal/connector` | 第三方连接框架：OAuth 2.0 授权码流程（localhost 回调 + PKCE，`state` 防 CSRF）、token 持久化（`~/.gg/connectors/<name>.json`，0600，flock 串行化）、按需刷新。 |
 | `internal/connector/google` | 第一个 provider：Gmail（搜索/读/发）和 Google Calendar（查/建）走纯 `net/http`；自动刷新 transport，401 重试一次。Scope：`gmail.readonly` + `gmail.send` + `calendar.events`。 |
 | `internal/tools` | 内置 agent 工具实现，包括电脑操作工具（`computer.go` 加各 OS 后端 `computer_linux.go` / `computer_darwin.go`；Windows 和其他 Unix 用 unsupported stub）。信任边界：工具跑在用户自己的 OS 权限下——任何写操作或外部副作用都必须实现 `agent.ApprovalDescriber`，让每次调用都过审批流水线。 |

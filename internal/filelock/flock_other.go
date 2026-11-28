@@ -2,15 +2,8 @@
 
 package filelock
 
-import (
-	"errors"
-	"os"
-)
+import "os"
 
-func lockFile(f *os.File) error {
-	return errors.New("file locking is not supported on this platform")
-}
-
-func unlockFile(f *os.File) error {
-	return errors.New("file locking is not supported on this platform")
+func flock(*os.File, bool) error {
+	return ErrUnsupported
 }

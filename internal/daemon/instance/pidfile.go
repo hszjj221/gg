@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+
+	"github.com/hszjj221/gg/internal/filelock"
 )
 
 // pidFileName is written under ~/.gg while ggd is alive so the CLI can tell
@@ -51,10 +53,13 @@ func Acquire(home string) (func(), error) {
 		_ = f.Close()
 		return nil, err
 	}
-	if err := lockPIDFile(f); err != nil {
+	if err := filelock.TryLock(f); err != nil {
 		_ = f.Close()
-		if errors.Is(err, errPIDLockUnsupported) {
+		switch {
+		case errors.Is(err, filelock.ErrUnsupported):
 			return nil, fmt.Errorf("pidfile locking is unavailable on this platform")
+		case errors.Is(err, filelock.ErrBusy):
+			err = ErrAlreadyRunning
 		}
 		return nil, fmt.Errorf("lock pid file: %w", err)
 	}
@@ -72,15 +77,13 @@ func Acquire(home string) (func(), error) {
 	// locked the (then unlinked) inode, breaking the single-instance
 	// guarantee. Alive probes the lock, not the file's presence.
 	return func() {
-		_ = unlockPIDFile(f)
 		_ = f.Close()
 	}, nil
 }
 
-// Alive reports whether a ggd process appears to own the channels. It probes
-// the pidfile lock: if the lock is held, a daemon is alive; if it can be
-// acquired, no daemon holds it (a stale file from a crashed daemon reads as
-// not alive). The pid inside is advisory only.
+// Alive probes whether a ggd process appears to own the channels. A stale
+// PID file is unlocked. On platforms with flock, a failed lock attempt
+// after opening the file is treated as evidence of a holder.
 func Alive(home string) bool {
 	if home == "" {
 		return false
@@ -90,5 +93,6 @@ func Alive(home string) bool {
 		return false
 	}
 	defer func() { _ = f.Close() }()
-	return pidFileLockHeld(f)
+	err = filelock.TryLock(f)
+	return err != nil && !errors.Is(err, filelock.ErrUnsupported)
 }

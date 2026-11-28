@@ -11,7 +11,8 @@
 | --- | --- | --- |
 | 基线 | 已建立 | 基于 `a8c6300`。`make check` 通过。UI 安装、类型检查、22 个测试、Web 和 daemon sidecar 构建通过。文档站 7 个脚本测试通过。 |
 | G01 组成根边界 | 已完成 | daemon 通道锁归 `daemon/instance`。CLI 不再依赖 daemon 组成根或传输层。全模块导入检查、两种锁状态下的 CLI 警告、独立复审、`make check`、相关 race 与 Windows/Linux 交叉构建均通过。 |
-| G02 flock 所有权 | 进行中 | 统一阻塞和非阻塞文件锁的 OS 实现，保留调用方锁策略。 |
+| G02 flock 所有权 | 已完成 | 删除 scheduler 和 daemon 的平台 flock 副本。全量 Go、相关 race、Windows/Linux 交叉构建与独立进程锁竞争通过。scheduler 底层错误文案现在包含共享文件锁上下文。 |
+| G03 私有文件替换 | 进行中 | 迁移已确认等价的完整内容写入。用被占用的旧临时路径和失败清理验证完整写入协议。 |
 
 ## 优化任务池
 
@@ -20,8 +21,8 @@
 | 编号 | 优先级 / 状态 | 证据与验收 |
 | --- | --- | --- |
 | G01 | P1 / 已完成 | `cliapp/job.go` 仅为存活探测引入 daemon 组成根。迁移进程锁与探测的共同所有者，固定允许导入组成根的入口。 |
-| G02 | P1 / 进行中 | `scheduler`、daemon 实例与 `filelock` 各有平台 flock 实现。保留 scheduler 阻塞、实例锁非阻塞、空闲/被占用判定和非 Unix 行为，验证旧进程之间仍协作。 |
-| G03 | P1 / 待办 | `artifact`、`library`、`connector` 有同构的私有文件替换实现，`workspace` 也执行相同写入协议。按临时文件、写入、关句柄、rename 与失败清理逐项确认并迁移。独立审计 session journal 的追加协议和工具文件写入的元数据保留。 |
+| G02 | P1 / 已完成 | `scheduler`、daemon 实例与 `filelock` 各有平台 flock 实现。保留 scheduler 阻塞、实例锁非阻塞、空闲/被占用判定和非 Unix 行为，验证旧进程之间仍协作。 |
+| G03 | P1 / 进行中 | `artifact`、`library`、`connector` 有同构的私有文件替换实现，`workspace` 也执行相同写入协议。按临时文件、写入、关句柄、rename 与失败清理逐项确认并迁移。独立审计 session journal 的追加协议和工具文件写入的元数据保留。 |
 | G04 | P1 / 待办 | `App.tsx` 管理连接、会话、草稿、事件、审批和视图。先用现有 JSDOM 测试覆盖异步交错，再将需要一致提交的状态收敛到同一所有者。 |
 | G05 | P2 / 待办 | Go 和 TS 各有协议版本、方法名及 DTO。清点 Web/stdio 基线，区分服务端版本、客户端能力和线格式，考虑可由 CI 执行的跨语言契约。 |
 | G06 | P2 / 待办 | `proactive` 直接依赖 `tools` 生成通知审批；`app` 同时托管注册表与具体插件接线。先追踪通知行为与插件退化，再定出最窄的真实接口。 |
