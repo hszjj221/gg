@@ -3,17 +3,19 @@ import { docs } from "../pages.mjs";
 
 const GITHUB_BLOB = "https://github.com/hszjj221/gg/blob/main/";
 const publishedDocs = new Set(docs.map(({ name }) => name));
+const repositoryRoot = new URL("../../../", import.meta.url);
 
 // Rewrite relative links so pages generated from the repo still resolve.
 // Chinese docs are the site root. English docs live under /en/.
-export function rewriteHref(raw) {
+export function rewriteHref(raw, source = "README.md") {
   const original = String(raw).trim();
   if (original === "" || original.startsWith("#") || original.startsWith("//")) return original;
   if (/^[a-z][a-z0-9+.-]*:/i.test(original)) return original;
 
   const hashAt = original.indexOf("#");
   const hash = hashAt >= 0 ? original.slice(hashAt) : "";
-  let href = hashAt >= 0 ? original.slice(0, hashAt) : original;
+  const relativeHref = hashAt >= 0 ? original.slice(0, hashAt) : original;
+  let href = relativeHref;
   while (href.startsWith("./") || href.startsWith("../")) {
     href = href.startsWith("./") ? href.slice(2) : href.slice(3);
   }
@@ -29,8 +31,12 @@ export function rewriteHref(raw) {
   if (markdown) {
     const [, name, chinese] = markdown;
     const repoPath = `docs/${name}${chinese || ""}.md`;
-    if (!publishedDocs.has(name) && existsSync(new URL(`../../../${repoPath}`, import.meta.url))) {
-      return `${GITHUB_BLOB}${repoPath}${hash}`;
+    if (!publishedDocs.has(name)) {
+      const target = new URL(relativeHref, new URL(source, repositoryRoot));
+      const repoFile = new URL(repoPath, repositoryRoot);
+      if (target.href === repoFile.href && existsSync(repoFile)) {
+        return `${GITHUB_BLOB}${repoPath}${hash}`;
+      }
     }
     return `${chinese ? "/" : "/en/"}${name}${hash}`;
   }
@@ -71,7 +77,7 @@ export function hoistHtmlAnchors(text) {
   return out.join("\n");
 }
 
-export function rewriteMarkdown(text) {
+export function rewriteMarkdown(text, source) {
   const lines = text.split("\n");
   let fence = null;
   const rewritten = lines
@@ -85,7 +91,7 @@ export function rewriteMarkdown(text) {
       }
       if (fence) return line;
       return line.replace(/(!?\[[^\]]*\])\(([^)\s]+)(\s+"[^"]*")?\)/g, (full, label, href, title = "") => {
-        const next = rewriteHref(href);
+        const next = rewriteHref(href, source);
         return `${label}(${next}${title || ""})`;
       });
     })

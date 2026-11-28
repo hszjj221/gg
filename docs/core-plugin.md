@@ -89,7 +89,7 @@ First-party packages ship and migrate with a gg release. There is no separate in
 
 C3 introduced the app-side proactive factory. The CLI now constructs and validates [`proactive.Policy`](../internal/proactive/policy.go) at the call site. The demo and digest share [`CheckApprovalBrakes`](../internal/proactive/brakes.go) for sample Gmail requests and keep their own approval and output policies. The session runtime does not participate in local digest delivery.
 
-This lands ToolProvider adapters and concrete channel/policy factory seams only. A generalized Channel/Policy SPI, broader dependency inversion, package relocation, and artifact/library extraction are deferred; they are not needed to establish ownership in this PR. There is no new profile default, live trigger, installer, or third-party channel market. C4 remains later work.
+Generalized Channel/Policy SPI, broader dependency inversion, package relocation, and artifact/library extraction remain deferred. C4 covers later external ecosystem work.
 
 ## Profiles and coding compatibility
 

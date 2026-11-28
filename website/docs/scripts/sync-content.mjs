@@ -26,7 +26,7 @@ export function syncContent({ clean = false } = {}) {
     if (!fs.existsSync(source)) {
       throw new Error(`missing docs source: ${page.src}`);
     }
-    const body = rewriteMarkdown(fs.readFileSync(source, "utf8"));
+    const body = rewriteMarkdown(fs.readFileSync(source, "utf8"), page.src);
     if (
       /\]\((?![a-z][a-z0-9+.-]*:|\/\/)[^)]*\.zh-CN\.md/i.test(body) ||
       /\]\((?:\.\.\/)*docs\//.test(body) ||

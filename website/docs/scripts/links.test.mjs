@@ -37,14 +37,16 @@ test("rewrites README and docs links onto the locale paths", () => {
 
 test("links to repository documents that are outside the published page list", () => {
   assert.equal(
-    rewriteHref("personal-agent.md#p4-scope-and-stop-condition"),
+    rewriteHref("personal-agent.md#p4-scope-and-stop-condition", "docs/architecture.md"),
     "https://github.com/hszjj221/gg/blob/main/docs/personal-agent.md#p4-scope-and-stop-condition",
   );
   assert.equal(
-    rewriteHref("docs/core-plugin.zh-CN.md"),
+    rewriteHref("docs/core-plugin.zh-CN.md", "README.zh-CN.md"),
     "https://github.com/hszjj221/gg/blob/main/docs/core-plugin.zh-CN.md",
   );
-  assert.equal(rewriteHref("no-such-doc.md"), "/en/no-such-doc");
+  assert.equal(rewriteHref("no-such-doc.md", "README.md"), "/en/no-such-doc");
+  assert.equal(rewriteHref("core-plugin.md", "README.md"), "/en/core-plugin");
+  assert.equal(rewriteHref("../core-plugin.md", "docs/architecture.md"), "/en/core-plugin");
 });
 
 test("folds explicit anchors onto the following heading", () => {

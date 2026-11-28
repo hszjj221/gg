@@ -89,7 +89,7 @@ C1 在 [`app/plugin.go`](../internal/app/plugin.go) 定义源码级 SPI，将 `T
 
 C3 引入了 app 侧的 proactive 工厂。现在 CLI 在调用处直接构建和校验 [`proactive.Policy`](../internal/proactive/policy.go)。Demo 和 digest 通过 [`CheckApprovalBrakes`](../internal/proactive/brakes.go) 共用 Gmail 审批样例检查，各自持有应答和输出策略。本地摘要由 CLI 或定时调度入口调用。
 
-本次仅落地 ToolProvider 适配器和具体 channel/policy 工厂接口。通用 Channel/Policy SPI、更广泛的依赖倒置、包搬迁及 artifact/library 提取延后；本 PR 无需这些工作即可明确归属。不新增 profile 默认值、真实触发器、安装器或第三方 channel 市场。C4 仍为后续工作。
+通用 Channel/Policy SPI、更广泛的依赖倒置、包搬迁及 artifact/library 提取仍待后续决策。C4 涵盖后续外部生态工作。
 
 ## Profile 与 coding 兼容性
 
