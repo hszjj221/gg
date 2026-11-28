@@ -212,16 +212,16 @@ func (c failingPublishCollection) Remove(id string) error {
 }
 
 func TestPublishCompensatesConcurrentVersionChange(t *testing.T) {
-	rt, store := testArtifactWorkspace(t)
+	_, store, collection := testArtifactWorkspace(t)
 	a, err := store.Create("Report", artifact.TypeMarkdown, "selected draft")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = PublishArtifact(changingPublishSource{store}, rt.libraryStore, a.ID)
+	_, err = PublishArtifact(changingPublishSource{store}, collection, a.ID)
 	if !errors.Is(err, artifact.ErrVersionChanged) {
 		t.Fatalf("publish conflict = %v", err)
 	}
-	entries, err := rt.libraryStore.List()
+	entries, err := collection.List()
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("orphan copy remains: %+v, %v", entries, err)
 	}
@@ -232,13 +232,13 @@ func TestPublishCompensatesConcurrentVersionChange(t *testing.T) {
 }
 
 func TestPublishLibraryFailureDoesNotMarkArtifact(t *testing.T) {
-	rt, store := testArtifactWorkspace(t)
+	_, store, collection := testArtifactWorkspace(t)
 	a, err := store.Create("Report", artifact.TypeMarkdown, "draft")
 	if err != nil {
 		t.Fatal(err)
 	}
 	cause := errors.New("library unavailable")
-	_, err = PublishArtifact(store, failingPublishCollection{Store: rt.libraryStore, addErr: cause}, a.ID)
+	_, err = PublishArtifact(store, failingPublishCollection{Store: collection, addErr: cause}, a.ID)
 	if !errors.Is(err, cause) {
 		t.Fatalf("publish error = %v", err)
 	}
@@ -249,13 +249,13 @@ func TestPublishLibraryFailureDoesNotMarkArtifact(t *testing.T) {
 }
 
 func TestPublishReportsFailedCompensation(t *testing.T) {
-	rt, store := testArtifactWorkspace(t)
+	_, store, collection := testArtifactWorkspace(t)
 	a, err := store.Create("Report", artifact.TypeMarkdown, "draft")
 	if err != nil {
 		t.Fatal(err)
 	}
 	cause := errors.New("cannot remove library copy")
-	_, err = PublishArtifact(changingPublishSource{store}, failingPublishCollection{Store: rt.libraryStore, removeErr: cause}, a.ID)
+	_, err = PublishArtifact(changingPublishSource{store}, failingPublishCollection{Store: collection, removeErr: cause}, a.ID)
 	if !errors.Is(err, artifact.ErrVersionChanged) || !errors.Is(err, cause) {
 		t.Fatalf("publish must report conflict and failed compensation: %v", err)
 	}

@@ -17,7 +17,6 @@ import (
 	"github.com/hszjj221/gg/internal/app"
 	"github.com/hszjj221/gg/internal/bootstrap"
 	"github.com/hszjj221/gg/internal/config"
-	"github.com/hszjj221/gg/internal/library"
 	"github.com/hszjj221/gg/internal/pidfile"
 	"github.com/hszjj221/gg/internal/runlog"
 	"github.com/hszjj221/gg/internal/transport/httpapi"
@@ -167,7 +166,6 @@ func Run(ctx context.Context, argv []string, options Options) int {
 		Repository:        bootstrap.Repository(cfg),
 		Profile:           personal.Profile,
 		MemoryStore:       personal.Store,
-		LibraryStore:      openLibraryStore(logger, cfg),
 		Manager:           app.ManagerOptions{Log: logger, RunTimeout: runTimeout, MaxActiveRuns: maxActiveRuns},
 		Log:               logger,
 	})
@@ -328,14 +326,4 @@ func writerOr(value io.Writer, fallback io.Writer) io.Writer {
 		return value
 	}
 	return fallback
-}
-
-// openLibraryStore warns and degrades to nil if the library is unavailable.
-func openLibraryStore(logger *slog.Logger, cfg config.Config) *library.Store {
-	store, err := library.Open(cfg.Library.Dir)
-	if err != nil {
-		logger.Warn("library store unavailable", "error", err)
-		return nil
-	}
-	return store
 }

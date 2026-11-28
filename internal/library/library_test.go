@@ -343,3 +343,24 @@ func TestRemoveLegacyCaseVariantDistinguishesMetadataFromPayload(t *testing.T) {
 		t.Fatalf("metadata alias must remain usable: %v", err)
 	}
 }
+
+func TestOpenKeepsPayloadsWhenIndexIsMissing(t *testing.T) {
+	store := openTestStore(t)
+	entry, err := store.AddBytes("existing.md", []byte("keep these bytes"), SourceUpload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(store.indexPath()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(store.Dir()); err == nil {
+		t.Fatal("opened a nonempty library with no index")
+	}
+	if _, err := os.Stat(store.indexPath()); !os.IsNotExist(err) {
+		t.Fatalf("index was recreated: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(store.Dir(), entry.Name))
+	if err != nil || string(data) != "keep these bytes" {
+		t.Fatalf("original payload = %q, %v", data, err)
+	}
+}

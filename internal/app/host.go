@@ -51,7 +51,8 @@ type RuntimeOptions struct {
 	MemoryStore *memory.Store
 	// ArtifactStore overrides the configured root for API and conversation tools.
 	ArtifactStore *artifact.Store
-	LibraryStore  *library.Store
+	// LibraryStore overrides the configured root for publishing.
+	LibraryStore *library.Store
 	// Log is passed to conversation services so tool provider build
 	// failures are visible in daemon logs. Nil means slog.Default().
 	Log *slog.Logger
@@ -70,7 +71,6 @@ type Runtime struct {
 	repository      session.Repository
 	profile         userprofile.Profile
 	memStore        *memory.Store
-	libraryStore    *library.Store
 	logger          *slog.Logger
 
 	registry         *workspace.Registry
@@ -121,6 +121,13 @@ func NewRuntime(options RuntimeOptions) (*Runtime, error) {
 			options.Log.Warn("artifact store unavailable", "error", err)
 		}
 	}
+	if options.LibraryStore != nil {
+		options.Config.Library.Dir = options.LibraryStore.Dir()
+	} else if dir := options.Config.Library.Dir; dir != "" {
+		if _, err := library.Open(dir); err != nil && options.Log != nil {
+			options.Log.Warn("library store unavailable", "error", err)
+		}
+	}
 	options.Manager.limiter = newRunLimiter(options.Manager.MaxActiveRuns)
 	w := &Runtime{
 		cfg:              options.Config,
@@ -128,7 +135,6 @@ func NewRuntime(options RuntimeOptions) (*Runtime, error) {
 		repository:       options.Repository,
 		profile:          options.Profile,
 		memStore:         options.MemoryStore,
-		libraryStore:     options.LibraryStore,
 		logger:           options.Log,
 		registry:         options.WorkspaceRegistry,
 		noSkills:         options.NoSkills,

@@ -17,7 +17,7 @@ import (
 	"github.com/hszjj221/gg/internal/session"
 )
 
-func testArtifactWorkspace(t *testing.T) (*Runtime, *artifact.Store) {
+func testArtifactWorkspace(t *testing.T) (*Runtime, *artifact.Store, *library.Store) {
 	t.Helper()
 	root := t.TempDir()
 	cwd := filepath.Join(root, "project")
@@ -44,11 +44,11 @@ func testArtifactWorkspace(t *testing.T) (*Runtime, *artifact.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return rt, astore
+	return rt, astore, lstore
 }
 
 func TestWorkspaceArtifactFlow(t *testing.T) {
-	w, astore := testArtifactWorkspace(t)
+	w, astore, collection := testArtifactWorkspace(t)
 
 	a, err := astore.Create("Trip", artifact.TypeMarkdown, "# v1")
 	if err != nil {
@@ -83,7 +83,7 @@ func TestWorkspaceArtifactFlow(t *testing.T) {
 		t.Fatalf("publish = %+v", res)
 	}
 	// Library copy landed.
-	data, err := os.ReadFile(filepath.Join(w.libraryStore.Dir(), "trip.md"))
+	data, err := os.ReadFile(filepath.Join(collection.Dir(), "trip.md"))
 	if err != nil || string(data) != "# v2" {
 		t.Fatalf("library copy = %q, err = %v", data, err)
 	}
@@ -116,14 +116,14 @@ func TestWorkspaceArtifactFlow(t *testing.T) {
 	if res.PublishedVersion != 3 || res.LibraryName != "trip-2.md" {
 		t.Fatalf("republish = %+v", res)
 	}
-	data, err = os.ReadFile(filepath.Join(w.libraryStore.Dir(), "trip-2.md"))
+	data, err = os.ReadFile(filepath.Join(collection.Dir(), "trip-2.md"))
 	if err != nil || string(data) != "# v3 draft" {
 		t.Fatalf("library copy after republish = %q, err = %v", data, err)
 	}
 }
 
 func TestWorkspaceArtifactNotFound(t *testing.T) {
-	w, _ := testArtifactWorkspace(t)
+	w, _, _ := testArtifactWorkspace(t)
 	if _, err := w.GetArtifact("nope"); !isArtifactNotFound(err) {
 		t.Fatalf("get: expected artifact_not_found, got %v", err)
 	}
@@ -284,5 +284,91 @@ func TestRuntimeArtifactStoreFailureDoesNotExposeInjectedPath(t *testing.T) {
 	}
 	if !strings.Contains(diagnostics.String(), dir) {
 		t.Fatal("local diagnostics lost the failing artifact path")
+	}
+}
+
+func TestRuntimeArtifactPublishRecoversWhenLibraryBecomesAvailable(t *testing.T) {
+	root := t.TempDir()
+	libraryDir := filepath.Join(root, "library")
+	if err := os.WriteFile(libraryDir, []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := artifact.Open(filepath.Join(root, "artifacts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := store.Create("Recovered", artifact.TypeMarkdown, "# Recovered")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := NewRuntime(RuntimeOptions{
+		Config: config.Config{
+			CWD: t.TempDir(), Library: config.LibraryConfig{Dir: libraryDir},
+		},
+		ProviderFactory:   func(config.Config) agent.Provider { return &runtimeProvider{} },
+		WorkspaceRegistry: testRegistry(t),
+		NoSkills:          true,
+		Repository:        session.NewFileRepository(t.TempDir()),
+		ArtifactStore:     store,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rt.Close(context.Background()) })
+
+	if _, err := rt.PublishArtifact(a.ID); err == nil || err.Error() != "library store is not available" {
+		t.Fatalf("unavailable library error = %v", err)
+	}
+	if current, err := store.Get(a.ID); err != nil || current.PublishedVersion != 0 {
+		t.Fatalf("artifact changed after failed publication: %+v, %v", current, err)
+	}
+	if err := os.Remove(libraryDir); err != nil {
+		t.Fatal(err)
+	}
+	published, err := rt.PublishArtifact(a.ID)
+	if err != nil || published.PublishedVersion != 1 {
+		t.Fatalf("publication after recovery: %+v, %v", published, err)
+	}
+	data, err := os.ReadFile(filepath.Join(libraryDir, published.LibraryName))
+	if err != nil || string(data) != "# Recovered" {
+		t.Fatalf("published bytes = %q, %v", data, err)
+	}
+}
+
+func TestRuntimeArtifactPublishPreservesUnindexedLibraryPayload(t *testing.T) {
+	rt, artifacts, collection := testArtifactWorkspace(t)
+	a, err := artifacts.Create("Report", artifact.TypeMarkdown, "# New report")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err := collection.AddBytes("report.md", []byte("original upload"), library.SourceUpload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexPath := filepath.Join(collection.Dir(), "index.json")
+	index, err := os.ReadFile(indexPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(indexPath); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := rt.PublishArtifact(a.ID); err == nil || err.Error() != "library store is not available" {
+		t.Fatalf("publish with missing index = %+v, %v", result, err)
+	}
+	data, err := os.ReadFile(filepath.Join(collection.Dir(), entry.Name))
+	if err != nil || string(data) != "original upload" {
+		t.Fatalf("existing payload = %q, %v", data, err)
+	}
+	view, err := rt.GetArtifact(a.ID)
+	if err != nil || view.PublishedVersion != 0 {
+		t.Fatalf("artifact state after failure = %+v, %v", view, err)
+	}
+	if err := os.WriteFile(indexPath, index, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := rt.PublishArtifact(a.ID)
+	if err != nil || result.PublishedVersion != 1 || result.LibraryName != "report-2.md" {
+		t.Fatalf("publish after restoring index = %+v, %v", result, err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/hszjj221/gg/internal/artifact"
+	"github.com/hszjj221/gg/internal/library"
 )
 
 // ArtifactView is the Web-facing shape of one artifact: metadata plus the
@@ -73,10 +74,11 @@ func (w *Runtime) PublishArtifact(id string) (PublishResult, error) {
 	if err != nil {
 		return PublishResult{}, err
 	}
-	if w.libraryStore == nil {
+	collection, err := library.Open(w.cfg.Library.Dir)
+	if err != nil {
 		return PublishResult{}, fmt.Errorf("library store is not available")
 	}
-	result, err := PublishArtifact(store, w.libraryStore, id)
+	result, err := PublishArtifact(store, collection, id)
 	return result, w.wrapArtifactError(err, id)
 }
 

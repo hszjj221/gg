@@ -56,19 +56,31 @@ func Open(dir string) (*Store, error) {
 	_ = os.Chmod(dir, 0o700) // best-effort
 	s := &Store{dir: dir}
 	if _, err := os.Stat(s.indexPath()); os.IsNotExist(err) {
-		if err := s.withLock(func() error {
-			// Another opener or writer may have published the index while
-			// this caller was waiting for the lock.
-			_, err := os.Stat(s.indexPath())
-			if os.IsNotExist(err) {
-				return s.writeIndex(nil)
-			}
-			return err
-		}); err != nil {
+		if err := s.initializeIndex(); err != nil {
 			return nil, err
 		}
 	}
 	return s, nil
+}
+
+func (s *Store) initializeIndex() error {
+	return s.withLock(func() error {
+		// Another writer may have published the index while this caller
+		// was waiting for the lock.
+		if _, err := os.Stat(s.indexPath()); !os.IsNotExist(err) {
+			return err
+		}
+		entries, err := os.ReadDir(s.dir)
+		if err != nil {
+			return fmt.Errorf("read library directory: %w", err)
+		}
+		for _, entry := range entries {
+			if entry.Name() != lockFileName {
+				return fmt.Errorf("library index is missing from a nonempty library")
+			}
+		}
+		return s.writeIndex(nil)
+	})
 }
 
 // Dir returns the store root.
