@@ -44,11 +44,12 @@ type RuntimeOptions struct {
 	WorkspaceRegistry *workspace.Registry
 	// NoSkills disables per-workspace skill discovery; every workspace
 	// then runs with an empty skill set.
-	NoSkills      bool
-	Repository    session.Repository
-	Manager       ManagerOptions
-	Profile       userprofile.Profile
-	MemoryStore   *memory.Store
+	NoSkills    bool
+	Repository  session.Repository
+	Manager     ManagerOptions
+	Profile     userprofile.Profile
+	MemoryStore *memory.Store
+	// ArtifactStore overrides the configured root for API and conversation tools.
 	ArtifactStore *artifact.Store
 	LibraryStore  *library.Store
 	// Log is passed to conversation services so tool provider build
@@ -69,7 +70,6 @@ type Runtime struct {
 	repository      session.Repository
 	profile         userprofile.Profile
 	memStore        *memory.Store
-	artifacts       *artifact.Store
 	libraryStore    *library.Store
 	logger          *slog.Logger
 
@@ -112,6 +112,15 @@ func NewRuntime(options RuntimeOptions) (*Runtime, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ensure default workspace: %w", err)
 	}
+	// Store is a filesystem handle. Adopt an injected root once so tools
+	// and API requests use the same configuration for every workspace.
+	if options.ArtifactStore != nil {
+		options.Config.Artifacts.Dir = options.ArtifactStore.Dir()
+	} else if dir := options.Config.Artifacts.Dir; dir != "" {
+		if _, err := artifact.Open(dir); err != nil && options.Log != nil {
+			options.Log.Warn("artifact store unavailable", "error", err)
+		}
+	}
 	options.Manager.limiter = newRunLimiter(options.Manager.MaxActiveRuns)
 	w := &Runtime{
 		cfg:              options.Config,
@@ -119,7 +128,6 @@ func NewRuntime(options RuntimeOptions) (*Runtime, error) {
 		repository:       options.Repository,
 		profile:          options.Profile,
 		memStore:         options.MemoryStore,
-		artifacts:        options.ArtifactStore,
 		libraryStore:     options.LibraryStore,
 		logger:           options.Log,
 		registry:         options.WorkspaceRegistry,

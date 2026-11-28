@@ -25,11 +25,14 @@ type PublishResult struct {
 	LibraryName      string `json:"libraryName"`
 }
 
+var errArtifactStoreUnavailable = errors.New("artifact store is not available")
+
 func (w *Runtime) artifactStore() (*artifact.Store, error) {
-	if w.artifacts == nil {
-		return nil, fmt.Errorf("artifact store is not available")
+	store, err := artifact.Open(w.cfg.Artifacts.Dir)
+	if err != nil {
+		return nil, errArtifactStoreUnavailable
 	}
-	return w.artifacts, nil
+	return store, nil
 }
 
 // ListArtifacts returns all artifacts, most recently updated first.

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"runtime"
 	"sync"
@@ -173,7 +174,7 @@ func buildArtifactTools(ctx context.Context, tc ToolContext) ([]agent.Tool, erro
 	// propagated to the degradation tracker instead of degrading silently.
 	astore, err := artifact.Open(tc.Config.Artifacts.Dir)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errArtifactStoreUnavailable, err)
 	}
 	return []agent.Tool{
 		tools.NewArtifactCreateTool(astore),

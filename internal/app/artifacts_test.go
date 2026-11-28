@@ -1,9 +1,13 @@
 package app
 
 import (
+	"bytes"
+	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/hszjj221/gg/internal/agent"
@@ -151,5 +155,134 @@ func TestWorkspaceArtifactStoreUnavailable(t *testing.T) {
 	}
 	if _, err := w.ListArtifacts(); err == nil {
 		t.Fatal("expected error without artifact store")
+	}
+}
+
+func TestRuntimeArtifactToolsShareInjectedStore(t *testing.T) {
+	root := t.TempDir()
+	injected, err := artifact.Open(filepath.Join(root, "injected"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	configured := filepath.Join(root, "configured")
+	rt := artifactTurnRuntime(t, configured, injected, nil)
+	runArtifactTurn(t, rt)
+
+	list, err := rt.ListArtifacts()
+	if err != nil || len(list) != 1 || list[0].Title != "Shared artifact" {
+		t.Fatalf("runtime list after tool creation: %+v, %v", list, err)
+	}
+	view, err := rt.GetArtifact(list[0].ID)
+	if err != nil || view.Content != "# Fixture" {
+		t.Fatalf("runtime view = %+v, %v", view, err)
+	}
+	if _, err := os.Stat(configured); !os.IsNotExist(err) {
+		t.Fatalf("tool opened the overridden directory: %v", err)
+	}
+}
+
+func TestRuntimeArtifactStoreRecoversAfterStartupFailure(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "artifacts")
+	if err := os.WriteFile(dir, []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rt := artifactTurnRuntime(t, dir, nil, nil)
+	if _, err := rt.ListArtifacts(); err == nil || err.Error() != "artifact store is not available" {
+		t.Fatalf("unavailable store error = %v", err)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := rt.ListArtifacts(); err != nil || len(list) != 0 {
+		t.Fatalf("runtime list after recovery: %+v, %v", list, err)
+	}
+
+	runArtifactTurn(t, rt)
+	list, err := rt.ListArtifacts()
+	if err != nil || len(list) != 1 || list[0].Title != "Shared artifact" {
+		t.Fatalf("runtime list after tool creation: %+v, %v", list, err)
+	}
+}
+
+func artifactTurnRuntime(t *testing.T, dir string, injected *artifact.Store, logger *slog.Logger) *Runtime {
+	t.Helper()
+	rt, err := NewRuntime(RuntimeOptions{
+		Config: config.Config{
+			CWD: t.TempDir(), HomeDir: t.TempDir(), Selection: "test:model",
+			Artifacts: config.ArtifactConfig{Dir: dir}, NoContextFiles: true,
+		},
+		ProviderFactory:   func(config.Config) agent.Provider { return artifactTurnProvider{} },
+		WorkspaceRegistry: testRegistry(t),
+		NoSkills:          true,
+		Repository:        session.NewFileRepository(t.TempDir()),
+		ArtifactStore:     injected,
+		Log:               logger,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rt.Close(context.Background()) })
+	return rt
+}
+
+func runArtifactTurn(t *testing.T, rt *Runtime) {
+	t.Helper()
+	s, err := rt.CreateSession("artifact fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := rt.StartTurnWithApprover(t.Context(), s.SessionID, "Create a fixture", agent.UnattendedApprover{AllowOrdinary: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.Await(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type artifactTurnProvider struct{}
+
+func (artifactTurnProvider) Complete(_ context.Context, req agent.Request, _ func(agent.Event)) (agent.AssistantMessage, error) {
+	if req.Messages[len(req.Messages)-1].Role == agent.RoleUser {
+		return agent.AssistantMessage{
+			Message: agent.Message{Role: agent.RoleAssistant, ToolCalls: []agent.ToolCall{{
+				ID: "artifact-fixture", Name: "artifact_create",
+				Arguments: []byte(`{"title":"Shared artifact","type":"markdown","content":"# Fixture"}`),
+			}}},
+			StopReason: agent.StopReasonToolUse,
+		}, nil
+	}
+	return agent.AssistantMessage{Message: agent.Message{Role: agent.RoleAssistant, Content: "done"}, StopReason: agent.StopReasonEndTurn}, nil
+}
+
+func TestRuntimeArtifactStoreFailureDoesNotExposeInjectedPath(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "injected-artifacts")
+	store, err := artifact.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var diagnostics bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&diagnostics, nil))
+	rt := artifactTurnRuntime(t, "", store, logger)
+
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runArtifactTurn(t, rt)
+
+	var reason string
+	for _, provider := range rt.DegradedProviders() {
+		if provider.Name == "artifact" {
+			reason = provider.Reason
+		}
+	}
+	if reason != "artifact store is not available" {
+		t.Fatalf("public artifact degradation reason = %q", reason)
+	}
+	if !strings.Contains(diagnostics.String(), dir) {
+		t.Fatal("local diagnostics lost the failing artifact path")
 	}
 }

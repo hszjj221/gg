@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
 	"github.com/hszjj221/gg/internal/agent"
@@ -83,7 +84,11 @@ func (s *conversationTools) Build(ctx context.Context, cfg config.Config, provid
 			// Keep full errors in the log and sanitized reasons in system.info.
 			logger.Warn("tool provider build failed; capability degraded to absent",
 				"provider", name, "error", err)
-			s.degraded.Report(name, sanitizeProviderReason(cfg.HomeDir, err.Error()), err)
+			reason := sanitizeProviderReason(cfg.HomeDir, err.Error())
+			if errors.Is(err, errArtifactStoreUnavailable) {
+				reason = errArtifactStoreUnavailable.Error()
+			}
+			s.degraded.Report(name, reason, err)
 			return
 		}
 		// Success clears failures recorded by this or another session.

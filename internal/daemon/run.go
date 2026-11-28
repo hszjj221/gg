@@ -15,7 +15,6 @@ import (
 
 	"github.com/hszjj221/gg/internal/agent"
 	"github.com/hszjj221/gg/internal/app"
-	"github.com/hszjj221/gg/internal/artifact"
 	"github.com/hszjj221/gg/internal/bootstrap"
 	"github.com/hszjj221/gg/internal/config"
 	"github.com/hszjj221/gg/internal/library"
@@ -168,7 +167,6 @@ func Run(ctx context.Context, argv []string, options Options) int {
 		Repository:        bootstrap.Repository(cfg),
 		Profile:           personal.Profile,
 		MemoryStore:       personal.Store,
-		ArtifactStore:     openArtifactStore(logger, cfg),
 		LibraryStore:      openLibraryStore(logger, cfg),
 		Manager:           app.ManagerOptions{Log: logger, RunTimeout: runTimeout, MaxActiveRuns: maxActiveRuns},
 		Log:               logger,
@@ -332,19 +330,7 @@ func writerOr(value io.Writer, fallback io.Writer) io.Writer {
 	return fallback
 }
 
-// openArtifactStore opens the artifact store, warning and degrading to nil
-// (methods then report "not available") instead of failing daemon startup.
-func openArtifactStore(logger *slog.Logger, cfg config.Config) *artifact.Store {
-	store, err := artifact.Open(cfg.Artifacts.Dir)
-	if err != nil {
-		logger.Warn("artifact store unavailable", "error", err)
-		return nil
-	}
-	return store
-}
-
-// openLibraryStore opens the library store with the same degrade-to-nil
-// policy as the artifact store.
+// openLibraryStore warns and degrades to nil if the library is unavailable.
 func openLibraryStore(logger *slog.Logger, cfg config.Config) *library.Store {
 	store, err := library.Open(cfg.Library.Dir)
 	if err != nil {
