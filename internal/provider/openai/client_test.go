@@ -401,14 +401,14 @@ func TestParseRetryAfter(t *testing.T) {
 	if got := parseRetryAfter("120"); got != 120*time.Second {
 		t.Errorf("delta-seconds: got %v", got)
 	}
-	if got := parseRetryAfter("  30 "); got != 30*time.Second {
+	if got := parseRetryAfter("  +30 "); got != 30*time.Second {
 		t.Errorf("padded delta-seconds: got %v", got)
 	}
 	future := time.Now().Add(90 * time.Second).UTC().Format(http.TimeFormat)
 	if got := parseRetryAfter(future); got < 85*time.Second || got > 90*time.Second {
 		t.Errorf("http-date: got %v", got)
 	}
-	for _, v := range []string{"", "soon", "-5", "0"} {
+	for _, v := range []string{"", "soon", "-5", "0", "9999999999999999999999x"} {
 		if got := parseRetryAfter(v); got != 0 {
 			t.Errorf("parseRetryAfter(%q) = %v, want 0", v, got)
 		}
@@ -594,5 +594,14 @@ func TestClientEchoesReasoningContentForToolContinuation(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("assistant tool-call message not found in second request")
+	}
+}
+
+func TestRetryDelaySaturatesLargeRetryAfterHeaders(t *testing.T) {
+	for _, header := range []string{"9223372037", "9223372036854775808", "18446744073709551616"} {
+		err := apiError{statusCode: http.StatusTooManyRequests, retryAfter: parseRetryAfter(header)}
+		if delay := retryDelay(0, err); delay != maxRetryAfter {
+			t.Errorf("Retry-After %q produced delay %s, want the limit %s", header, delay, maxRetryAfter)
+		}
 	}
 }

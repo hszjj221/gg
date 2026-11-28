@@ -207,6 +207,8 @@ npm run dev:web
 
 `ggd` 默认跨工作区最多 16 个并发轮次，每轮截止时间 30 分钟。`--max-active-runs N` 和 `--run-timeout 45m` 调整这两个预算。负值关闭对应限制。默认的 provider HTTP 客户端 5 分钟超时。容量错误可以重试。关闭时取消进行中的工作、等待后台 worker，并在释放实例锁之前关掉 Chromium 和 MCP 子进程。
 
+模型请求遇到传输失败、HTTP 429 或 HTTP 5xx 时最多重试两次。符合重试条件时，正值 `Retry-After` 最长等待 60 秒。取消或到期会结束重试。流解析失败会把错误及已收到的内容交给调用者。设置 `GG_LOG_LEVEL=debug` 可在 stderr 查看 JSON 诊断，使用 `sessionID` 和 `runID` 关联轮次，再按 `requestID` 追踪模型请求。
+
 打开 `http://127.0.0.1:5173`，服务地址留空，输入同一个 token。Vite 把 `/rpc` 和 `/events` 代理到本地 daemon。生产环境应同源提供 `ui/dist`，并把这两条路径代理到 `ggd`。
 
 从源码启动 Electron：

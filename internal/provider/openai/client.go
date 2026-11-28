@@ -239,8 +239,13 @@ func parseRetryAfter(value string) time.Duration {
 	if value == "" {
 		return 0
 	}
-	if secs, err := strconv.Atoi(value); err == nil && secs > 0 {
-		return time.Duration(secs) * time.Second
+	digits := strings.TrimPrefix(value, "+")
+	if digits != "" && strings.Trim(digits, "0123456789") == "" {
+		// The syntax is already checked. ParseUint saturates large integers;
+		// clamp again before converting seconds to nanoseconds.
+		secs, _ := strconv.ParseUint(digits, 10, 64)
+		const maxDurationSeconds = uint64((1<<63 - 1) / time.Second)
+		return time.Duration(min(secs, maxDurationSeconds)) * time.Second
 	}
 	if t, err := http.ParseTime(value); err == nil {
 		if d := time.Until(t); d > 0 {

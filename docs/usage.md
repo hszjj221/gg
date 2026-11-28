@@ -219,6 +219,8 @@ npm run dev:web
 
 `ggd` defaults to at most 16 concurrent turns across workspaces and a 30-minute deadline per turn. `--max-active-runs N` and `--run-timeout 45m` change those budgets. A negative value disables that limit. The default provider HTTP client times out after 5 minutes. Capacity errors are retryable. Shutdown cancels active work, waits for background workers, and closes Chromium and MCP subprocesses before it releases the instance lock.
 
+A model request can retry transport failures, HTTP 429 and HTTP 5xx up to twice. For eligible retries, the provider honors positive `Retry-After` delays up to 60 seconds. Cancellation and deadlines stop retries. Stream parsing errors reach the caller with any partial output. Set `GG_LOG_LEVEL=debug` for JSON diagnostics on stderr. Use `sessionID` and `runID` to correlate turn records, and `requestID` to follow model requests.
+
 Open `http://127.0.0.1:5173`, leave the endpoint blank, and enter the same token. Vite proxies `/rpc` and `/events` to the local daemon. In production, serve `ui/dist` and proxy those paths to `ggd` on the same origin.
 
 Electron from source:
