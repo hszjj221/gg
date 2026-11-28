@@ -25,7 +25,7 @@ interface RunSubscription {
 
 interface Options {
   onSnapshot(snapshot: Snapshot): void;
-  refreshSessions(client: API): Promise<unknown>;
+  refreshSessions(client: API): void;
   onError(cause: unknown): void;
   onNotice(message: string): void;
 }
@@ -105,7 +105,7 @@ export function useLiveRun({ onSnapshot, refreshSessions, onError, onNotice }: O
         const snapshot = await client.getSession(sessionId);
         if (!attached()) return;
         onSnapshot(snapshot);
-        await refreshSessions(client);
+        refreshSessions(client);
       } catch (cause) {
         if (attached()) onError(cause);
       } finally {

@@ -121,6 +121,12 @@ beforeEach(() => {
         if (fixture.pendingRename) await fixture.pendingRename;
         session.sessionName = params.name.replace(/\u0085+$/u, '');
         return response(session);
+      case 'session.action': {
+        assert.equal(params.action, 'clone');
+        const cloned = { ...session, sessionId: `s${fixture.sessions.length + 1}` };
+        fixture.sessions.push(cloned);
+        return response(cloned);
+      }
       case 'run.start':
         if (fixture.failStart)
           return new Response(
@@ -320,6 +326,30 @@ test('An obsolete session list failure cannot replace the current status', async
   assert.equal(document.querySelector('[role="alert"]')?.textContent, undefined);
 });
 
+test('Only a newer successful list refresh clears an undismissed list error', async () => {
+  await mountApp();
+  let finishEarlier;
+  fixture.pendingLists.push(new Promise((resolve) => { finishEarlier = resolve; }));
+  await editSessionTitle('Earlier title');
+  let failLatest;
+  fixture.pendingLists.push(new Promise((_resolve, reject) => { failLatest = reject; }));
+  await editSessionTitle('Latest title');
+  await act(async () => failLatest(new Error('list refresh failed')));
+  const failure = () => document.querySelector('[role="alert"]')?.textContent;
+  assert.match(failure() || '', /list refresh failed/);
+
+  await act(async () => finishEarlier());
+  assert.match(failure() || '', /list refresh failed/);
+  let finishNext;
+  fixture.pendingLists.push(new Promise((resolve) => { finishNext = resolve; }));
+  await editSessionTitle('Title after failure');
+  assert.match(failure() || '', /list refresh failed/);
+
+  await act(async () => finishNext());
+  assert.equal(failure(), undefined);
+  assert.ok(sessionButton('Title after failure'));
+});
+
 test('A completed run publishes a newer session list than an earlier rename refresh', async () => {
   await mountApp();
   let finishList;
@@ -339,6 +369,25 @@ test('A completed run publishes a newer session list than an earlier rename refr
   assert.match(count(), /2 条消息/);
   await act(async () => finishList());
   assert.match(count(), /2 条消息/);
+});
+
+test('A completed run releases navigation before a delayed sidebar refresh', async () => {
+  await mountApp();
+  await input(document.querySelector('#prompt'), 'Start a task');
+  await click(document.querySelector('[aria-label="发送消息"]'));
+  fixture.sessions[0].messages = [{ role: 'assistant', content: 'Final response' }];
+  let finishList;
+  fixture.pendingLists.push(new Promise((resolve) => { finishList = resolve; }));
+
+  await publishRunEvent(1, 'run_completed');
+  assert.match(document.querySelector('.messages').textContent, /Final response/);
+  const other = sessionButton('会话二');
+  assert.equal(other.disabled, false);
+  await click(other);
+  assert.equal(document.querySelector('.title-editor input').value, '会话二');
+
+  await act(async () => finishList());
+  assert.equal(document.querySelector('.title-editor input').value, '会话二');
 });
 
 for (const confirmed of ['Canonical title', '会话一']) {
@@ -633,6 +682,39 @@ test('Creating another session keeps the previous session draft separate', async
   assert.equal(document.querySelector('#prompt').value, 'Draft for session one');
 });
 
+test('A new session releases navigation before a delayed sidebar refresh', async () => {
+  await mountApp();
+  let finishList;
+  fixture.pendingLists.push(new Promise((resolve) => { finishList = resolve; }));
+
+  await click(document.querySelector('.new-session-button'));
+  assert.equal(sessionStorage.getItem('gg.sessionId'), 's3');
+  const other = sessionButton('会话二');
+  assert.equal(other.disabled, false);
+  await click(other);
+  assert.equal(sessionStorage.getItem('gg.sessionId'), 's2');
+
+  await act(async () => finishList());
+  assert.ok(sessionButton('新会话'));
+});
+
+test('A cloned session can be used before a delayed sidebar refresh', async () => {
+  await mountApp();
+  let finishList;
+  fixture.pendingLists.push(new Promise((resolve) => { finishList = resolve; }));
+
+  await click(document.querySelector('[aria-label="复制会话"]'));
+  assert.equal(sessionStorage.getItem('gg.sessionId'), 's3');
+  await input(document.querySelector('#prompt'), 'Continue in the copy');
+  const send = document.querySelector('[aria-label="发送消息"]');
+  assert.equal(send.disabled, false);
+  await click(send);
+  assert.equal(fixture.calls.find((call) => call.method === 'run.start')?.params.sessionId, 's3');
+
+  await act(async () => finishList());
+  assert.equal(document.querySelectorAll('.session-item').length, 3);
+});
+
 test('Switching sessions and remounting restore each session draft independently', async () => {
   await mountApp();
   await input(document.querySelector('#prompt'), 'Draft for session one');
@@ -669,6 +751,42 @@ test('A failed send restores the prompt and does not display an unsent message',
   assert.equal(document.querySelector('#prompt').value, 'Keep this request for retry');
   assert.match(document.querySelector('[role="alert"]').textContent, /服务暂时不可用/);
   assert.equal(document.querySelectorAll('.user-bubble').length, 0);
+});
+
+test('The first message starts while the new session sidebar refresh is pending', async () => {
+  fixture.sessions = [];
+  await act(async () => root.render(createElement(App)));
+  let failList;
+  fixture.pendingLists.push(new Promise((_resolve, reject) => { failList = reject; }));
+  await input(document.querySelector('#prompt'), 'Send my first request');
+  await click(document.querySelector('[aria-label="发送消息"]'));
+
+  const start = fixture.calls.find((call) => call.method === 'run.start');
+  assert.equal(start?.params.sessionId, 's1');
+  assert.match(document.querySelector('.user-bubble').textContent, /Send my first request/);
+
+  await act(async () => failList(new Error('sidebar temporarily unavailable')));
+  assert.match(document.querySelector('[role="alert"]').textContent, /sidebar temporarily unavailable/);
+  assert.match(document.querySelector('.user-bubble').textContent, /Send my first request/);
+  assert.equal(document.querySelector('#prompt').value, '');
+  await click(document.querySelector('[aria-label="关闭错误提示"]'));
+  assert.equal(document.querySelector('[role="alert"]'), null);
+});
+
+test('A sidebar refresh failure cannot replace a failed send', async () => {
+  fixture.sessions = [];
+  await act(async () => root.render(createElement(App)));
+  let failList;
+  fixture.pendingLists.push(new Promise((_resolve, reject) => { failList = reject; }));
+  fixture.failStart = true;
+  await input(document.querySelector('#prompt'), 'Keep the request after the send fails');
+  await click(document.querySelector('[aria-label="发送消息"]'));
+  await act(async () => failList(new Error('sidebar temporarily unavailable')));
+
+  assert.match(document.querySelector('[role="alert"]').textContent, /服务暂时不可用/);
+  assert.equal(document.querySelector('#prompt').value, 'Keep the request after the send fails');
+  await click(document.querySelector('[aria-label="关闭错误提示"]'));
+  assert.match(document.querySelector('[role="alert"]').textContent, /sidebar temporarily unavailable/);
 });
 
 for (const [edit, replacement] of [

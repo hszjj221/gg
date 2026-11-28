@@ -9,7 +9,7 @@ import { Markdown } from './Markdown';
 import type { SessionSummary, SessionUpdate, Snapshot, TreeItem } from './types';
 
 interface PendingRename {
-  pendingName: string | null;
+  name: string;
   write: Promise<Snapshot | null>;
 }
 
@@ -27,7 +27,7 @@ export function App() {
   );
   const [api, setAPI] = useState<API | null>(null);
   const [workspace, setWorkspace] = useState('');
-  const { sessions, setListClient, loadSessions } = useSessionList();
+  const { sessions, setListClient, loadSessions, refreshSessions, refreshFailure, dismissRefreshFailure } = useSessionList();
   const [current, setCurrent] = useState<Snapshot | null>(null);
   const [name, setName] = useState('');
   const { prompt, setPrompt, editDraft, bindNewDraft } = useSessionDraft(current?.sessionId);
@@ -66,9 +66,10 @@ export function App() {
   const {
     runID, streamText, toolLogs, approval, approving,
     attach: attachRun, reset: resetRun, approve: decideApproval, cancel: cancelRun,
-  } = useLiveRun({ onSnapshot: setCurrent, refreshSessions: loadSessions, onError: reportError, onNotice: setNotification });
+  } = useLiveRun({ onSnapshot: setCurrent, refreshSessions, onError: reportError, onNotice: setNotification });
   const busy = starting || Boolean(runID);
   const connected = api !== null;
+  const bannerError = error || (refreshFailure && `会话列表刷新失败。${errorMessage(refreshFailure.cause)}`);
   const activePath = useMemo(
     () => new Set((current?.treeItems ?? []).filter((item) => item.active).map((item) => item.id)),
     [current],
@@ -173,7 +174,7 @@ export function App() {
     const sessionId = current?.sessionId;
     if (titleSessionRef.current !== sessionId || !titleEditingRef.current) {
       const pending = sessionId ? connectionAttemptRef.current?.renames.get(sessionId) : undefined;
-      setName(pending?.pendingName ?? current?.sessionName ?? '');
+      setName(pending?.name ?? current?.sessionName ?? '');
       titleEditingRef.current = false;
     }
     titleSessionRef.current = sessionId;
@@ -289,7 +290,7 @@ export function App() {
       setMobileSidebar(false);
       setShowTree(false);
       requestAnimationFrame(() => composerRef.current?.focus());
-      await loadSessions(api);
+      refreshSessions(api);
     });
   }
 
@@ -316,7 +317,7 @@ export function App() {
     const sessionId = current.sessionId;
     const previous = connection.renames.get(sessionId);
     const title = name.trim();
-    if (title === (previous?.pendingName ?? current.sessionName)) return;
+    if (title === (previous?.name ?? current.sessionName)) return;
 
     const sendRename = async () => {
       if (connectionAttemptRef.current !== connection) return null;
@@ -324,13 +325,12 @@ export function App() {
     };
     // Queue only writes. Sidebar reads use their own response ordering.
     const write = previous ? previous.write.catch(() => null).then(sendRename) : sendRename();
-    const request: PendingRename = { pendingName: title, write };
+    const request = { name: title, write };
     connection.renames.set(sessionId, request);
     setError('');
     try {
       const renamed = await write;
       if (!renamed || connectionAttemptRef.current !== connection) return;
-      request.pendingName = null;
       if (
         connection.renames.get(sessionId) === request &&
         titleSessionRef.current === sessionId &&
@@ -341,7 +341,7 @@ export function App() {
       setCurrent((selected) =>
         selected?.sessionId === sessionId ? { ...selected, sessionName: renamed.sessionName } : selected,
       );
-      await loadSessions(api);
+      refreshSessions(api);
     } catch (cause) {
       if (connection.renames.get(sessionId) === request && connectionAttemptRef.current === connection) {
         setError(errorMessage(cause));
@@ -359,7 +359,7 @@ export function App() {
       if (update.draft !== undefined) editDraft(update.sessionId, update.draft);
       if (update.notice) setNotification(update.notice);
       else if (actionName === 'clone') setNotification('已复制会话，可以从这里继续。');
-      if (actionName !== 'tree') await loadSessions(api);
+      if (actionName !== 'tree') refreshSessions(api);
       if (actionName === 'fork') setShowTree(false);
     });
   }
@@ -379,7 +379,7 @@ export function App() {
         snapshot = await api.createSession('', profile);
         bindNewDraft(snapshot.sessionId);
         selectSnapshot(snapshot);
-        await loadSessions(api);
+        refreshSessions(api);
       }
       const sessionID = snapshot.sessionId;
       started = await api.startRun(sessionID, text, true);
@@ -1077,11 +1077,11 @@ export function App() {
           </div>
         )}
       </main>
-      {error && (
+      {bannerError && (
         <div className="app-error error-banner" role="alert">
           <Icon name="info" size={18} />
-          <span>{error}</span>
-          <button className="icon-button" aria-label="关闭错误提示" onClick={() => setError('')}>
+          <span>{bannerError}</span>
+          <button className="icon-button" aria-label="关闭错误提示" onClick={error ? () => setError('') : dismissRefreshFailure}>
             <Icon name="close" size={16} />
           </button>
         </div>
