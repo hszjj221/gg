@@ -123,3 +123,9 @@ scheduler 的 `Job.ResolveWorkspace` 接收已加载的 Registry 和入口默认
 比较过把这些开关统一搬进 bootstrap、在 config 中新增启动资源定义，以及由各资源已有入口接收开关。选择第三种。skills 负责跳过发现，runlog 负责按进程环境创建 JSON logger。CLI 和 daemon 继续拥有自己的参数解析、错误输出和依赖注入。
 
 CLI 普通执行、手动任务和 app 统一调用 `skills.Load`。禁用时在解析发现路径前返回空集合。默认 logger 由 `runlog.NewLogger` 读取 `GG_LOG_LEVEL`，两宿主继续把 JSON 写到已有 stderr。架构测试检查生产包对该变量的直接读取。
+
+## ADR-015 · 调度循环按共享任务存储派发
+
+复核了全部 `scheduler.New` 调用。生产 daemon 从共享任务存储派发，然后由执行器解析工作区。旧的 `WithWorkspaceDir` 只由自己的测试调用，基于目录字符串跳过任务，与当前的稳定 ID 绑定分属不同规则。
+
+比较过保留可选目录过滤、让它跟随新工作区 ID，以及删除该路径。选择删除。新增测试先固定共享任务存储的最早触发时间和派发结果，然后删除过滤选项、状态、旧断言和辅助函数。独占启动、本地任务存储和会话内的工作区绑定继续由各自所有者管理。

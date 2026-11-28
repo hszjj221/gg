@@ -3,7 +3,6 @@ package scheduler
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"runtime/debug"
 	"sync"
 	"time"
@@ -43,12 +42,6 @@ type Scheduler struct {
 	running map[string]struct{}
 	workers sync.WaitGroup
 
-	// workspaceDir, when non-empty, scopes which jobs this scheduler fires:
-	// jobs whose Workspace is set to a different directory are left for the
-	// daemon that owns that workspace. Empty means fire everything (used by
-	// tests and by jobs created before workspace tracking existed).
-	workspaceDir string
-
 	// reportError receives non-fatal operational errors (store failures,
 	// run-record failures) so the host process can observe them. It must be
 	// safe for concurrent use; nil means discard.
@@ -61,13 +54,6 @@ type Option func(*Scheduler)
 // WithErrorReporter sets the receiver for non-fatal operational errors.
 func WithErrorReporter(fn func(error)) Option {
 	return func(s *Scheduler) { s.reportError = fn }
-}
-
-// WithWorkspaceDir scopes the scheduler to jobs created from dir. The daemon
-// passes its own workspace directory so a job created in workspace A is
-// never executed by a daemon serving workspace B.
-func WithWorkspaceDir(dir string) Option {
-	return func(s *Scheduler) { s.workspaceDir = dir }
 }
 
 // New returns a Scheduler that persists state in store and runs jobs via exec.
@@ -132,14 +118,6 @@ func (s *Scheduler) Run(ctx context.Context) error {
 	}
 }
 
-// owns reports whether this scheduler is responsible for firing job.
-func (s *Scheduler) owns(job Job) bool {
-	if s.workspaceDir == "" || job.Workspace == "" {
-		return true
-	}
-	return filepath.Clean(job.Workspace) == filepath.Clean(s.workspaceDir)
-}
-
 // Tick fires every job whose NextRun has passed and returns the first store
 // error encountered, if any. It is a single loop iteration, exposed so tests
 // can drive the scheduler deterministically.
@@ -158,9 +136,6 @@ func (s *Scheduler) Tick(ctx context.Context) error {
 		for i := range *jobs {
 			job := &(*jobs)[i]
 			if !job.Enabled || job.NextRun == nil || job.NextRun.After(now) {
-				continue
-			}
-			if !s.owns(*job) {
 				continue
 			}
 			s.mu.Lock()
@@ -287,9 +262,6 @@ func (s *Scheduler) nextFireTime() (time.Time, error) {
 	err := s.store.View(func(jobs []Job) error {
 		for _, job := range jobs {
 			if !job.Enabled || job.NextRun == nil {
-				continue
-			}
-			if !s.owns(job) {
 				continue
 			}
 			if next.IsZero() || job.NextRun.Before(next) {

@@ -158,15 +158,6 @@ func (f *fakeExecutor) count() int {
 	return len(f.calls)
 }
 
-func (f *fakeExecutor) lastJobName() string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.calls) == 0 {
-		return ""
-	}
-	return f.calls[len(f.calls)-1].Name
-}
-
 // waitForRunCount polls until the job's RunCount reaches n. Tests must not
 // return while a dispatched executor goroutine is still writing to the store:
 // its O_CREATE lock file can otherwise be recreated mid-RemoveAll and fail
@@ -335,44 +326,53 @@ func TestSchedulerBusyDueRecordsSingleSkipped(t *testing.T) {
 	waitForRunCount(t, s, added.ID, 1)
 }
 
-func TestSchedulerWorkspaceScoping(t *testing.T) {
-	s := openTestStore(t)
-	exec := &fakeExecutor{}
-	sch := New(s, exec, WithWorkspaceDir("/work/a"))
-
-	past := time.Now().Add(-time.Second)
-	if _, err := s.Add(Job{Name: "foreign", Kind: KindCron, Schedule: "* * * * *", Prompt: "p", Workspace: "/work/b"}); err != nil {
+func TestSchedulerDispatchesDueJobsAcrossWorkspaceBindings(t *testing.T) {
+	store := openTestStore(t)
+	sch := New(store, &fakeExecutor{})
+	now := time.Now().Truncate(time.Second)
+	sch.clock = func() time.Time { return now }
+	legacy, err := store.Add(Job{Name: "legacy", Kind: KindCron, Schedule: "* * * * *", Prompt: "p"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Add(Job{Name: "legacy", Kind: KindCron, Schedule: "* * * * *", Prompt: "p"}); err != nil {
+	bound, err := store.Add(Job{
+		Name: "bound", Kind: KindCron, Schedule: "* * * * *", Prompt: "p",
+		WorkspaceID: "w_registered", Workspace: "/work/another",
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	_ = s.Update(func(jobs *[]Job) error {
+	first := now.Add(-2 * time.Second)
+	second := now.Add(-time.Second)
+	if err := store.Update(func(jobs *[]Job) error {
 		for i := range *jobs {
-			(*jobs)[i].NextRun = &past
+			next := second
+			if (*jobs)[i].ID == bound.ID {
+				next = first
+			}
+			(*jobs)[i].NextRun = &next
 		}
 		return nil
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := sch.nextFireTime(); err != nil || !got.Equal(first) {
+		t.Fatalf("next firing = %v, %v, want %v", got, err, first)
+	}
 	if err := sch.Tick(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for exec.count() == 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	sch.workers.Wait()
+	runs, err := store.ReadRuns(0)
+	if err != nil || len(runs) != 2 {
+		t.Fatalf("runs = %+v, %v, want both jobs", runs, err)
 	}
-	time.Sleep(200 * time.Millisecond)
-	if exec.count() != 1 {
-		t.Fatalf("executor called %d times, want 1 (foreign job must not fire)", exec.count())
+	completed := make(map[string]bool)
+	for _, run := range runs {
+		completed[run.JobID] = run.Status == "ok"
 	}
-	if got := exec.lastJobName(); got != "legacy" {
-		t.Fatalf("fired job = %q, want legacy", got)
-	}
-	// The foreign job's NextRun must be untouched: another daemon owns it.
-	jobs, _ := s.List()
-	for _, j := range jobs {
-		if j.Name == "foreign" && (j.NextRun == nil || !j.NextRun.Equal(past)) {
-			t.Errorf("foreign job NextRun was touched: %+v", j.NextRun)
-		}
+	if !completed[bound.ID] || !completed[legacy.ID] {
+		t.Fatalf("scheduled jobs did not both complete: %+v", runs)
 	}
 }
 
