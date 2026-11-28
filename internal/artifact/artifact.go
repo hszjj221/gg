@@ -35,6 +35,8 @@ const (
 // blow up the store (or the context when read back).
 const maxContentBytes = 1 << 20 // 1 MiB
 
+const metadataFile = "artifact.json"
+
 // Artifact is the metadata record for one deliverable; content lives in
 // immutable v<n>.<ext> files next to artifact.json.
 type Artifact struct {
@@ -103,13 +105,13 @@ func (s *Store) Create(title, typ, content string) (*Artifact, error) {
 	var out *Artifact
 	err := s.withLock(func() error {
 		var err error
-		out, err = s.create(title, typ, content)
+		out, err = s.create(title, typ, content, newID)
 		return err
 	})
 	return out, err
 }
 
-func (s *Store) create(title, typ, content string) (*Artifact, error) {
+func (s *Store) create(title, typ, content string, nextID func() (string, error)) (*Artifact, error) {
 	if title == "" {
 		return nil, fmt.Errorf("artifact title is required")
 	}
@@ -123,7 +125,7 @@ func (s *Store) create(title, typ, content string) (*Artifact, error) {
 	if content == "" {
 		return nil, fmt.Errorf("artifact content is empty")
 	}
-	id, err := newID()
+	id, adir, err := s.reserveArtifactDir(nextID)
 	if err != nil {
 		return nil, err
 	}
@@ -132,17 +134,34 @@ func (s *Store) create(title, typ, content string) (*Artifact, error) {
 		ID: id, Title: title, Type: typ,
 		CreatedAt: now, UpdatedAt: now, Version: 1,
 	}
-	adir := filepath.Join(s.dir, id)
-	if err := os.MkdirAll(adir, 0o700); err != nil {
-		return nil, fmt.Errorf("create artifact dir: %w", err)
+	err = s.writeVersion(adir, 1, ext, content)
+	if err == nil {
+		err = s.writeMeta(adir, a)
 	}
-	if err := s.writeVersion(adir, 1, ext, content); err != nil {
-		return nil, err
-	}
-	if err := s.writeMeta(adir, a); err != nil {
+	if err != nil {
+		if cleanupErr := os.RemoveAll(adir); cleanupErr != nil {
+			err = errors.Join(err, fmt.Errorf("remove incomplete artifact: %w", cleanupErr))
+		}
 		return nil, err
 	}
 	return a, nil
+}
+
+func (s *Store) reserveArtifactDir(nextID func() (string, error)) (string, string, error) {
+	const attempts = 16
+	for range attempts {
+		id, err := nextID()
+		if err != nil {
+			return "", "", err
+		}
+		dir := filepath.Join(s.dir, id)
+		if err := os.Mkdir(dir, 0o700); err == nil {
+			return id, dir, nil
+		} else if !errors.Is(err, os.ErrExist) {
+			return "", "", fmt.Errorf("create artifact dir: %w", err)
+		}
+	}
+	return "", "", fmt.Errorf("could not allocate a unique artifact id")
 }
 
 // AddVersion appends content as a new immutable version.
@@ -280,10 +299,11 @@ func (s *Store) Publish(id string, expectedVersion int) (content string, version
 // Remove deletes the artifact and all its versions.
 func (s *Store) Remove(id string) error {
 	return s.withLock(func() error {
-		if _, _, err := s.load(id); err != nil {
+		_, dir, err := s.load(id)
+		if err != nil {
 			return err
 		}
-		if err := os.RemoveAll(filepath.Join(s.dir, id)); err != nil {
+		if err := os.RemoveAll(dir); err != nil {
 			return fmt.Errorf("remove artifact: %w", err)
 		}
 		return nil
@@ -291,11 +311,11 @@ func (s *Store) Remove(id string) error {
 }
 
 func (s *Store) load(id string) (*Artifact, string, error) {
-	if id == "" || id != filepath.Base(id) {
+	if id == "." || !filepath.IsLocal(id) || id != filepath.Base(id) {
 		return nil, "", fmt.Errorf("%w: %q", ErrNotFound, id)
 	}
 	adir := filepath.Join(s.dir, id)
-	data, err := os.ReadFile(filepath.Join(adir, "artifact.json"))
+	data, err := os.ReadFile(filepath.Join(adir, metadataFile))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, "", fmt.Errorf("%w: %q", ErrNotFound, id)
@@ -314,7 +334,7 @@ func (s *Store) writeMeta(adir string, a *Artifact) error {
 	if err != nil {
 		return fmt.Errorf("encode artifact: %w", err)
 	}
-	return atomicfile.WriteFile(filepath.Join(adir, "artifact.json"), data, atomicfile.Options{Mode: 0o600})
+	return atomicfile.WriteFile(filepath.Join(adir, metadataFile), data, atomicfile.Options{Mode: 0o600})
 }
 
 func (s *Store) writeVersion(adir string, v int, ext, content string) error {

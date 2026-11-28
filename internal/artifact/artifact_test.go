@@ -248,3 +248,105 @@ func TestFilePermissions(t *testing.T) {
 		}
 	}
 }
+
+func TestArtifactIDMustIdentifyALocalEntry(t *testing.T) {
+	s := openTestStore(t)
+	meta := &Artifact{ID: "fixture", Title: "Unplaced artifact", Type: TypeMarkdown, Version: 1}
+	if err := s.writeMeta(s.Dir(), meta); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get("."); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("store root resolved as an artifact: %v", err)
+	}
+	nested, err := Open(filepath.Join(s.Dir(), "nested"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := nested.Get(".."); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("parent resolved as an artifact: %v", err)
+	}
+}
+
+func TestLegacyFlatArtifactIDRemainsReadable(t *testing.T) {
+	s := openTestStore(t)
+	const id = "imported-note"
+	dir := filepath.Join(s.Dir(), id)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.writeVersion(dir, 1, "md", "# Imported note"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.writeMeta(dir, &Artifact{ID: id, Title: "Imported note", Type: TypeMarkdown, Version: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := s.ReadVersion(id, 1); err != nil || data != "# Imported note" {
+		t.Fatalf("legacy version = %q, %v", data, err)
+	}
+}
+
+func TestCreateRetriesOccupiedIDWithoutReplacingArtifact(t *testing.T) {
+	s := openTestStore(t)
+	existing, err := s.Create("Original", TypeMarkdown, "# Original")
+	if err != nil {
+		t.Fatal(err)
+	}
+	freshID := "00000000"
+	if freshID == existing.ID {
+		freshID = "00000001"
+	}
+	ids := []string{existing.ID, freshID}
+	var created *Artifact
+	if err := s.withLock(func() error {
+		var err error
+		created, err = s.create("New", TypeMarkdown, "# New", func() (string, error) {
+			if len(ids) == 0 {
+				return "", fmt.Errorf("extra ID request")
+			}
+			id := ids[0]
+			ids = ids[1:]
+			return id, nil
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	original, err := s.ReadVersion(existing.ID, 1)
+	if err != nil || original != "# Original" {
+		t.Fatalf("original version = %q, %v", original, err)
+	}
+	if created.ID != freshID {
+		t.Fatalf("allocated ID = %q, want %q", created.ID, freshID)
+	}
+	data, err := s.ReadVersion(created.ID, 1)
+	if err != nil || data != "# New" {
+		t.Fatalf("new version = %q, %v", data, err)
+	}
+}
+
+func TestCreateReturnsErrorWhenIDAllocationStaysOccupied(t *testing.T) {
+	s := openTestStore(t)
+	existing, err := s.Create("Original", TypeMarkdown, "# Original")
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempts := 0
+	tooManyAttempts := errors.New("allocation did not stop")
+	err = s.withLock(func() error {
+		_, err := s.create("New", TypeMarkdown, "# New", func() (string, error) {
+			attempts++
+			if attempts > 32 {
+				return "", tooManyAttempts
+			}
+			return existing.ID, nil
+		})
+		return err
+	})
+	if err == nil || errors.Is(err, tooManyAttempts) {
+		t.Fatalf("create did not report allocation exhaustion: %v", err)
+	}
+	list, err := s.List()
+	if err != nil || len(list) != 1 || list[0].Title != "Original" {
+		t.Fatalf("artifacts after collisions = %+v, %v", list, err)
+	}
+}
