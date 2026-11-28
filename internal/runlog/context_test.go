@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
+	"log/slog"
 	"testing"
 )
 
@@ -30,8 +30,8 @@ func TestOutcome(t *testing.T) {
 }
 
 func TestLogger(t *testing.T) {
-	injected := NewLogger(io.Discard, "debug")
-	fallback := NewLogger(io.Discard, "info")
+	injected := slog.New(slog.DiscardHandler)
+	fallback := slog.New(slog.DiscardHandler)
 	ctx := context.Background()
 	if got := Logger(ctx, fallback); got != fallback {
 		t.Errorf("Logger without injection = %p, want fallback %p", got, fallback)

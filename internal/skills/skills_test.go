@@ -159,3 +159,23 @@ func writeSkill(t *testing.T, dir string, content string) {
 		t.Fatal(err)
 	}
 }
+
+func TestLoadDisabledSkipsDiscovery(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, ".agents")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("skills", filepath.Join(root, "skills")); err != nil {
+		t.Skipf("cannot create a symlink loop: %v", err)
+	}
+	options := LoadOptions{CWD: dir, HomeDir: t.TempDir()}
+	if _, err := Load(options); err == nil {
+		t.Fatal("enabled discovery should surface the loop")
+	}
+	options.Disabled = true
+	set, err := Load(options)
+	if err != nil || len(set.Available()) != 0 {
+		t.Fatalf("disabled discovery: %v, %v", set.Available(), err)
+	}
+}

@@ -24,14 +24,4 @@ func TestProviderFactoryDefaultsToProviderNew(t *testing.T) {
 	}
 }
 
-func TestLoadSkillsDisabled(t *testing.T) {
-	set, err := LoadSkills(t.TempDir(), t.TempDir(), true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(set.Available()) != 0 {
-		t.Fatalf("disabled skills = %d", len(set.Available()))
-	}
-}
-
 var _ app.ProviderFactory = ProviderFactory(nil)

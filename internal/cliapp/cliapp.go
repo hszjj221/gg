@@ -20,6 +20,7 @@ import (
 	"github.com/hszjj221/gg/internal/proactive"
 	"github.com/hszjj221/gg/internal/runlog"
 	"github.com/hszjj221/gg/internal/session"
+	"github.com/hszjj221/gg/internal/skills"
 	"github.com/hszjj221/gg/internal/userprofile"
 	"github.com/hszjj221/gg/internal/workspace"
 )
@@ -49,7 +50,7 @@ func Run(ctx context.Context, argv []string, options Options) int {
 	stdin := readerOrDefault(options.Stdin, os.Stdin)
 	isTerm := terminalChecker(options)
 	if options.Log == nil {
-		options.Log = runlog.NewLogger(stderr, os.Getenv("GG_LOG_LEVEL"))
+		options.Log = runlog.NewLogger(stderr)
 	}
 
 	parsed, err := cli.Parse(argv)
@@ -164,7 +165,7 @@ func Run(ctx context.Context, argv []string, options Options) int {
 		fmt.Fprintln(stderr, "--approval on-request requires a terminal")
 		return 2
 	}
-	skillSet, err := bootstrap.LoadSkills(cfg.CWD, options.HomeDir, parsed.NoSkills)
+	skillSet, err := skills.Load(skills.LoadOptions{CWD: cfg.CWD, HomeDir: cfg.HomeDir, Disabled: parsed.NoSkills})
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1

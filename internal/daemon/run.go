@@ -20,6 +20,7 @@ import (
 	"github.com/hszjj221/gg/internal/config"
 	"github.com/hszjj221/gg/internal/library"
 	"github.com/hszjj221/gg/internal/pidfile"
+	"github.com/hszjj221/gg/internal/runlog"
 	"github.com/hszjj221/gg/internal/transport/httpapi"
 	"github.com/hszjj221/gg/internal/transport/jsonrpc"
 	"github.com/hszjj221/gg/internal/transport/stdio"
@@ -142,7 +143,7 @@ func Run(ctx context.Context, argv []string, options Options) int {
 		return 1
 	}
 	providerFactory := bootstrap.ProviderFactory(options.ProviderFactory)
-	logger := newLogger(stderr)
+	logger := runlog.NewLogger(stderr)
 	personal, notice, err := app.SetupPersonal(cfg)
 	if err != nil {
 		fmt.Fprintln(stderr, err)

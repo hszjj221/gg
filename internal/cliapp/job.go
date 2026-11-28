@@ -17,6 +17,7 @@ import (
 	"github.com/hszjj221/gg/internal/pidfile"
 	"github.com/hszjj221/gg/internal/proactive"
 	"github.com/hszjj221/gg/internal/scheduler"
+	"github.com/hszjj221/gg/internal/skills"
 	"github.com/hszjj221/gg/internal/userprofile"
 	"github.com/hszjj221/gg/internal/workspace"
 )
@@ -422,7 +423,7 @@ func runJobRun(ctx context.Context, cfg config.Config, options Options, store *s
 	if notice != "" {
 		fmt.Fprintln(stderr, "note: "+notice)
 	}
-	skillSet, err := bootstrap.LoadSkills(cfg.CWD, cfg.HomeDir, options.NoSkills)
+	skillSet, err := skills.Load(skills.LoadOptions{CWD: cfg.CWD, HomeDir: cfg.HomeDir, Disabled: options.NoSkills})
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1

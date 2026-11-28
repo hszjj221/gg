@@ -583,15 +583,9 @@ func TestManualDigestJobAppliesTimeout(t *testing.T) {
 }
 
 func TestJobRunNoSkills(t *testing.T) {
+	t.Setenv("GG_SESSION_DIR", "")
 	dir := t.TempDir()
-	// A project skill under the CWD must be ignored with --no-skills.
-	skillDir := filepath.Join(dir, ".agents", "skills", "demo")
-	if err := os.MkdirAll(skillDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("# demo\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeAppSkill(t, filepath.Join(dir, ".agents", "skills", "discovery"), "---\nname: discovery\ndescription: manual-job-skill-marker\n---\n# Fixture\n")
 	var stdout, stderr strings.Builder
 	opts := jobTestOptions(dir, &stdout, &stderr)
 	prov := &skillSpyProvider{}
@@ -600,13 +594,25 @@ func TestJobRunNoSkills(t *testing.T) {
 	if code := Run(context.Background(), []string{"job", "add", "--in", "30m", "--name", "t", "say hi"}, opts); code != 0 {
 		t.Fatalf("job add exit %d: %s", code, stderr.String())
 	}
-	stdout.Reset()
-	stderr.Reset()
-	if code := Run(context.Background(), []string{"--no-skills", "job", "run", "t"}, opts); code != 0 {
-		t.Fatalf("job run exit %d: %s", code, stderr.String())
-	}
-	if prov.seenSkills {
-		t.Fatal("--no-skills was not honored by `gg job run`")
+	for _, tc := range []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{"enabled", []string{"job", "run", "t"}, true},
+		{"disabled", []string{"--no-skills", "job", "run", "t"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout.Reset()
+			stderr.Reset()
+			prov.seenSkills = false
+			if code := Run(context.Background(), tc.args, opts); code != 0 {
+				t.Fatalf("job run exit %d: %s", code, stderr.String())
+			}
+			if prov.seenSkills != tc.want {
+				t.Fatalf("model request included skill: %v, want %v", prov.seenSkills, tc.want)
+			}
+		})
 	}
 }
 
@@ -634,7 +640,7 @@ type skillSpyProvider struct {
 
 func (p *skillSpyProvider) Complete(ctx context.Context, req agent.Request, onEvent func(agent.Event)) (agent.AssistantMessage, error) {
 	for _, m := range req.Messages {
-		if strings.Contains(m.Content, "demo") {
+		if strings.Contains(m.Content, "manual-job-skill-marker") {
 			p.seenSkills = true
 		}
 	}

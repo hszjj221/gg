@@ -3,14 +3,16 @@ package runlog
 import (
 	"io"
 	"log/slog"
+	"os"
 	"strings"
 )
 
-func NewLogger(output io.Writer, level string) *slog.Logger {
-	return slog.New(slog.NewJSONHandler(output, &slog.HandlerOptions{Level: Level(level)}))
+// NewLogger writes process diagnostics as JSON at GG_LOG_LEVEL.
+func NewLogger(output io.Writer) *slog.Logger {
+	return slog.New(slog.NewJSONHandler(output, &slog.HandlerOptions{Level: level(os.Getenv("GG_LOG_LEVEL"))}))
 }
 
-func Level(raw string) slog.Level {
+func level(raw string) slog.Level {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "debug":
 		return slog.LevelDebug

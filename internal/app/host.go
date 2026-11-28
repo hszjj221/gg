@@ -169,20 +169,18 @@ func (w *Runtime) getState(workspaceID string) (*workspaceState, error) {
 			w.logger.Warn("prune workspace daily memory", "workspace", ws.Name, "error", err)
 		}
 	}
-	if !w.noSkills {
-		skillSet, err := skills.Load(skills.LoadOptions{CWD: ws.Root, HomeDir: w.cfg.HomeDir})
-		if err != nil {
-			// Skill discovery errors can carry the workspace's absolute
-			// path; scrub it before the error crosses the JSON-RPC
-			// boundary (same ~ rule PR #38 applies to provider build
-			// failures). The full error goes to the daemon log.
-			if w.logger != nil {
-				w.logger.Error("load skills for workspace", "workspace", ws.Name, "error", err)
-			}
-			return nil, fmt.Errorf("load skills for workspace %q: %s", ws.Name, sanitizeProviderReason(w.cfg.HomeDir, err.Error()))
+	skillSet, err := skills.Load(skills.LoadOptions{CWD: ws.Root, HomeDir: w.cfg.HomeDir, Disabled: w.noSkills})
+	if err != nil {
+		// Skill discovery errors can carry the workspace's absolute
+		// path; scrub it before the error crosses the JSON-RPC
+		// boundary (same ~ rule PR #38 applies to provider build
+		// failures). The full error goes to the daemon log.
+		if w.logger != nil {
+			w.logger.Error("load skills for workspace", "workspace", ws.Name, "error", err)
 		}
-		st.skills = skillSet
+		return nil, fmt.Errorf("load skills for workspace %q: %s", ws.Name, sanitizeProviderReason(w.cfg.HomeDir, err.Error()))
 	}
+	st.skills = skillSet
 	st.manager = NewManagerWithOptions(w.managerOptions)
 	w.states[workspaceID] = st
 	return st, nil

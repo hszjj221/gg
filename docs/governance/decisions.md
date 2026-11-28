@@ -115,3 +115,11 @@ Repository 用一个查找和打开入口区分 ID、允许路径和观察。观
 比较过让 CLI 启动完整 daemon runtime、只在 CLI 修一个路径判断，以及把 Job 的绑定规则交还 scheduler。选择第三种。CLI 保留流式输出和手动记录路径，daemon 保留自己的触发和报告方式。旧任务未找到绑定时仍使用各入口的默认工作区。
 
 scheduler 的 `Job.ResolveWorkspace` 接收已加载的 Registry 和入口默认值。工作区 ID 只按 ID 查找，即使另一个工作区使用相同名称，查不到该 ID 时也会拒绝执行。daemon 使用启动时加载的注册表。没有 ID 的任务仍可读取已注册的旧目录。CLI 使用解析结果加载项目指令、技能和记忆，创建新会话时写入实际绑定。摘要任务继续在会话创建前走本地运行路径。
+
+## ADR-014 · 启动开关由对应资源所有者解释
+
+`--no-skills` 由 bootstrap 和 app 各自解释，普通 CLI 还越过已解析配置取原始 HomeDir。CLI 和 daemon 各读一次 `GG_LOG_LEVEL`，daemon 留有两层转发和同义的解析测试。
+
+比较过把这些开关统一搬进 bootstrap、在 config 中新增启动资源定义，以及由各资源已有入口接收开关。选择第三种。skills 负责跳过发现，runlog 负责按进程环境创建 JSON logger。CLI 和 daemon 继续拥有自己的参数解析、错误输出和依赖注入。
+
+CLI 普通执行、手动任务和 app 统一调用 `skills.Load`。禁用时在解析发现路径前返回空集合。默认 logger 由 `runlog.NewLogger` 读取 `GG_LOG_LEVEL`，两宿主继续把 JSON 写到已有 stderr。架构测试检查生产包对该变量的直接读取。

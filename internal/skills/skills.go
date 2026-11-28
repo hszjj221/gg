@@ -12,8 +12,9 @@ import (
 )
 
 type LoadOptions struct {
-	CWD     string
-	HomeDir string
+	CWD      string
+	HomeDir  string
+	Disabled bool // skip discovery entirely
 }
 
 type Skill struct {
@@ -29,6 +30,9 @@ type Set struct {
 }
 
 func Load(options LoadOptions) (Set, error) {
+	if options.Disabled {
+		return Set{}, nil
+	}
 	cwd := options.CWD
 	if cwd == "" {
 		var err error

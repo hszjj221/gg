@@ -1,6 +1,8 @@
 package runlog
 
 import (
+	"bytes"
+	"encoding/json"
 	"log/slog"
 	"testing"
 )
@@ -25,9 +27,22 @@ func TestLevel(t *testing.T) {
 		{"unknown", slog.LevelInfo},
 	} {
 		t.Run(tc.raw, func(t *testing.T) {
-			if got := Level(tc.raw); got != tc.want {
-				t.Errorf("Level(%q) = %v, want %v", tc.raw, got, tc.want)
+			if got := level(tc.raw); got != tc.want {
+				t.Errorf("level(%q) = %v, want %v", tc.raw, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestNewLoggerHonorsEnvironment(t *testing.T) {
+	t.Setenv("GG_LOG_LEVEL", " DEBUG ")
+	var output bytes.Buffer
+	NewLogger(&output).Debug("diagnostic", "runID", "fixture")
+	var record map[string]any
+	if err := json.Unmarshal(output.Bytes(), &record); err != nil {
+		t.Fatal(err)
+	}
+	if record["msg"] != "diagnostic" || record["level"] != "DEBUG" || record["runID"] != "fixture" {
+		t.Fatalf("unexpected diagnostic: %v", record)
 	}
 }

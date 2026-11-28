@@ -28,7 +28,7 @@ func TestPackageBoundaries(t *testing.T) {
 		"transport": {"config"},
 	}
 	files := os.DirFS("../..")
-	if err := fs.WalkDir(files, "internal", func(name string, entry fs.DirEntry, err error) error {
+	checkFile := func(name string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			return err
 		}
@@ -42,7 +42,7 @@ func TestPackageBoundaries(t *testing.T) {
 			return err
 		}
 		owner, _, _ := strings.Cut(strings.TrimPrefix(name, "internal/"), "/")
-		filesystemImports := map[string]string{}
+		systemImports := map[string]string{}
 		for _, spec := range file.Imports {
 			imported, err := strconv.Unquote(spec.Path.Value)
 			if err != nil {
@@ -59,28 +59,33 @@ func TestPackageBoundaries(t *testing.T) {
 				if spec.Name != nil {
 					alias = spec.Name.Name
 				}
-				filesystemImports[alias] = imported
+				systemImports[alias] = imported
 			}
 		}
-		if len(filesystemImports) == 0 {
+		if len(systemImports) == 0 {
 			return nil
 		}
 		ast.Inspect(file, func(node ast.Node) bool {
 			switch n := node.(type) {
+			case *ast.CallExpr:
+				checkLogLevelRead(t, fileSet.Position(n.Pos()), owner, systemImports, n)
 			case *ast.SelectorExpr:
 				if pkg, ok := n.X.(*ast.Ident); ok {
-					checkFilesystemCall(t, fileSet.Position(n.Pos()), owner, filesystemImports[pkg.Name], n.Sel.Name)
+					checkFilesystemCall(t, fileSet.Position(n.Pos()), owner, systemImports[pkg.Name], n.Sel.Name)
 				}
 			case *ast.Ident:
-				if dotImport := filesystemImports["."]; dotImport != "" {
+				if dotImport := systemImports["."]; dotImport != "" {
 					checkFilesystemCall(t, fileSet.Position(n.Pos()), owner, dotImport, n.Name)
 				}
 			}
 			return true
 		})
 		return nil
-	}); err != nil {
-		t.Fatal(err)
+	}
+	for _, root := range []string{"cmd", "internal"} {
+		if err := fs.WalkDir(files, root, checkFile); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -95,6 +100,29 @@ func checkFilesystemCall(t *testing.T, position token.Position, owner, imported,
 			return
 		default:
 			t.Errorf("%s must use internal/atomicfile for file replacement", position)
+		}
+	}
+}
+
+func checkLogLevelRead(t *testing.T, position token.Position, owner string, imports map[string]string, call *ast.CallExpr) {
+	if owner == "runlog" || len(call.Args) != 1 {
+		return
+	}
+	var imported, name string
+	switch fun := call.Fun.(type) {
+	case *ast.SelectorExpr:
+		if qualifier, ok := fun.X.(*ast.Ident); ok {
+			imported, name = imports[qualifier.Name], fun.Sel.Name
+		}
+	case *ast.Ident:
+		imported, name = imports["."], fun.Name
+	}
+	if imported != "os" || (name != "Getenv" && name != "LookupEnv") {
+		return
+	}
+	if key, ok := call.Args[0].(*ast.BasicLit); ok && key.Kind == token.STRING {
+		if value, err := strconv.Unquote(key.Value); err == nil && value == "GG_LOG_LEVEL" {
+			t.Errorf("%s must use internal/runlog to read GG_LOG_LEVEL", position)
 		}
 	}
 }
