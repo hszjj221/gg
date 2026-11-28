@@ -25,18 +25,66 @@ func TestStartReapsChromiumWhenDevToolsDiscoveryFails(t *testing.T) {
 	if s != nil {
 		defer s.Close()
 	}
-	raw, err := os.ReadFile(pidFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil || pid <= 0 {
-		t.Fatalf("invalid Chromium PID %q", raw)
-	}
-	assertChromiumReaped(t, pid)
+	assertChromiumReaped(t, chromiumStubPID(t, pidFile))
 	if startErr == nil || !strings.Contains(startErr.Error(), "parse DevTools URL") {
 		t.Fatalf("unexpected startup error: %v", startErr)
 	}
+}
+
+func TestStartCancellationClosesPendingUpgradeAndReapsChromium(t *testing.T) {
+	upgrading := make(chan struct{})
+	peerClosed := make(chan struct{})
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/json/list":
+			_ = json.NewEncoder(w).Encode([]map[string]string{{"type": "page", "webSocketDebuggerUrl": "ws://" + r.Host + "/cdp"}})
+		case "/cdp":
+			close(upgrading)
+			select {
+			case <-r.Context().Done():
+				close(peerClosed)
+			case <-release:
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	defer close(release)
+	pidFile := configureChromiumStub(t, "ws://"+strings.TrimPrefix(server.URL, "http://")+"/devtools/browser/test")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		s, err := Start(ctx)
+		if s != nil {
+			_ = s.Close()
+		}
+		result <- err
+	}()
+	wait, stopWait := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stopWait()
+	select {
+	case <-upgrading:
+	case <-wait.Done():
+		t.Fatal("Chromium never started upgrading the connection")
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("startup returned %v, want cancellation", err)
+		}
+	case <-wait.Done():
+		t.Fatal("startup blocked after cancellation")
+	}
+	select {
+	case <-peerClosed:
+	case <-wait.Done():
+		t.Fatal("cancellation did not close the upgrade socket")
+	}
+	assertChromiumReaped(t, chromiumStubPID(t, pidFile))
 }
 
 func TestStartReleasesDiscoveryLogAndKeepsSessionUntilClose(t *testing.T) {
@@ -107,6 +155,19 @@ exec sleep 30
 	t.Setenv("GG_TEST_BROWSER_DEVTOOLS_URL", endpoint)
 	t.Setenv("GG_TEST_BROWSER_LIFETIME_PROBE", "")
 	return pidFile
+}
+
+func chromiumStubPID(t *testing.T, path string) int {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || pid <= 0 {
+		t.Fatalf("invalid Chromium PID %q", raw)
+	}
+	return pid
 }
 
 func assertChromiumAcknowledgesProbe(t *testing.T, ctx context.Context, path string) {

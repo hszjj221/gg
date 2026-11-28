@@ -17,6 +17,8 @@ A local Chromium is required: probed in order `chromium`, `chromium-browser`, `g
 
 Chromium starts with `--headless=new --remote-debugging-port=0` (sandbox kept by default; disabled only with `GG_BROWSER_NO_SANDBOX=1`, for environments like containers whose kernels don't support sandboxing). Each conversation starts its own browser lazily and reuses it across turns. gg stops and reaps Chromium and removes its temporary profile when initialization fails or the browser session closes.
 
+After discovering the page endpoint, gg allows up to 10 seconds for TCP connection and WebSocket upgrade. Canceling the startup request interrupts the upgrade and releases the browser resources.
+
 ## Security boundaries
 
 - `browser_navigate` and the CLI only accept `http(s)` URLs; `file:`, `javascript:` and other schemes are rejected.

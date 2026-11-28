@@ -6,6 +6,7 @@ package ws
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"crypto/sha1"
 	"encoding/base64"
@@ -37,9 +38,9 @@ type Conn struct {
 	closed  bool
 }
 
-// Dial opens a WebSocket connection to a ws:// or wss:// URL.
-// Only ws:// is supported (CDP runs on localhost).
-func Dial(wsURL string, timeout time.Duration) (*Conn, error) {
+// Dial opens and upgrades a ws:// connection. ctx bounds both TCP connect and
+// HTTP upgrade; the caller owns the connection once it is returned.
+func Dial(ctx context.Context, wsURL string) (_ *Conn, err error) {
 	u, err := url.Parse(wsURL)
 	if err != nil {
 		return nil, err
@@ -51,36 +52,51 @@ func Dial(wsURL string, timeout time.Duration) (*Conn, error) {
 	if !strings.Contains(host, ":") {
 		host += ":80"
 	}
-	conn, err := net.DialTimeout("tcp", host, timeout)
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", host)
 	if err != nil {
 		return nil, fmt.Errorf("ws: dial: %w", err)
 	}
+	stopCancellation := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	upgraded := false
+	defer func() {
+		if !upgraded {
+			stopCancellation()
+			_ = conn.Close()
+			if cause := ctx.Err(); cause != nil {
+				err = fmt.Errorf("ws: handshake: %w", cause)
+			}
+		}
+	}()
 	key := make([]byte, 16)
 	if _, err := rand.Read(key); err != nil {
-		conn.Close()
 		return nil, err
 	}
 	b64key := base64.StdEncoding.EncodeToString(key)
 	path := u.RequestURI()
-	fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n",
-		path, u.Host, b64key)
+	if _, err := fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n",
+		path, u.Host, b64key); err != nil {
+		return nil, fmt.Errorf("ws: write upgrade request: %w", err)
+	}
 	br := bufio.NewReader(conn)
 	resp, err := http.ReadResponse(br, &http.Request{Method: "GET"})
 	if err != nil {
-		conn.Close()
 		return nil, fmt.Errorf("ws: handshake: %w", err)
 	}
-	defer resp.Body.Close()
+	// A 101 response has no HTTP body. On rejection, close the socket
+	// without draining an error body that may never finish.
 	if resp.StatusCode != http.StatusSwitchingProtocols {
-		conn.Close()
 		return nil, fmt.Errorf("ws: handshake status %d", resp.StatusCode)
 	}
 	accept := resp.Header.Get("Sec-WebSocket-Accept")
 	want := wsAcceptKey(b64key)
 	if accept != want {
-		conn.Close()
 		return nil, fmt.Errorf("ws: bad accept key")
 	}
+	stopCancellation()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	upgraded = true
 	return &Conn{rw: bufio.NewReadWriter(br, bufio.NewWriter(conn)), conn: conn}, nil
 }
 

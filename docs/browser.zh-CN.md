@@ -22,6 +22,8 @@ sandbox；仅当 `GG_BROWSER_NO_SANDBOX=1` 时禁用，用于容器等内核不�
 sandbox 的环境）。每段对话按需启动自己的浏览器，并在多个轮次间复用。
 初始化失败或浏览器会话关闭时，gg 终止并回收 Chromium，删除临时 profile。
 
+发现页面端点后，TCP 建连与 WebSocket 升级共用 10 秒上限。取消启动请求会中断升级并释放浏览器资源。
+
 ## 安全边界
 
 - `browser_navigate` 与 CLI 只接受 `http(s)` URL，拒绝 `file:`、`javascript:` 等 scheme。

@@ -16,7 +16,9 @@ import (
 func startFakeCDP(t *testing.T) *ws.Conn {
 	t.Helper()
 	ln := startFakeWSServer(t)
-	c, err := ws.Dial("ws://"+ln+"/cdp", 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, err := ws.Dial(ctx, "ws://"+ln+"/cdp")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +150,9 @@ func TestNavigateSurfacesErrorText(t *testing.T) {
 	ln, addr := listenTCP(t)
 	go serveFakeCDPWithNavigateError(ln, "net::ERR_NAME_NOT_RESOLVED")
 	t.Cleanup(func() { ln.Close() })
-	c, err := ws.Dial("ws://"+addr+"/cdp", 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, err := ws.Dial(ctx, "ws://"+addr+"/cdp")
 	if err != nil {
 		t.Fatal(err)
 	}

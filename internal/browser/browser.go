@@ -141,7 +141,9 @@ func Start(ctx context.Context) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.ws, err = ws.Dial(wsURL, 10*time.Second)
+	dialCtx, stopDial := context.WithTimeout(ctx, 10*time.Second)
+	s.ws, err = ws.Dial(dialCtx, wsURL)
+	stopDial()
 	if err != nil {
 		return nil, fmt.Errorf("browser: dial CDP: %w", err)
 	}

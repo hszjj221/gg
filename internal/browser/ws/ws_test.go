@@ -2,11 +2,15 @@ package ws
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -121,7 +125,9 @@ func writeServerFrame(conn net.Conn, opcode byte, payload []byte) {
 
 func TestDialAndEcho(t *testing.T) {
 	url := startFakeServer(t, func(s string) string { return "echo:" + s })
-	c, err := Dial(url, 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	c, err := Dial(ctx, url)
+	cancel()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,6 +152,8 @@ func TestDialBadHandshake(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
+	release := make(chan struct{})
+	defer close(release)
 	go func() {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -154,15 +162,60 @@ func TestDialBadHandshake(t *testing.T) {
 		defer conn.Close()
 		br := bufio.NewReader(conn)
 		for {
-			line, _ := br.ReadString('\n')
+			line, err := br.ReadString('\n')
+			if err != nil {
+				return
+			}
 			if line == "\r\n" {
 				break
 			}
 		}
-		conn.Write([]byte("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n"))
+		conn.Write([]byte("HTTP/1.1 400 Bad Request\r\nContent-Length: 20\r\n\r\npartial"))
+		<-release
 	}()
-	_, err = Dial("ws://"+ln.Addr().String()+"/", 5*time.Second)
-	if err == nil {
-		t.Fatal("expected handshake error")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err = Dial(ctx, "ws://"+ln.Addr().String()+"/")
+	if err == nil || !strings.Contains(err.Error(), "handshake status 400") {
+		t.Fatalf("unexpected upgrade rejection: %v", err)
+	}
+}
+
+func TestDialTimeoutIncludesUpgrade(t *testing.T) {
+	upgrading := make(chan struct{})
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		close(upgrading)
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer server.Close()
+	defer close(release)
+	ctx, stopDial := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer stopDial()
+	result := make(chan error, 1)
+	go func() {
+		conn, err := Dial(ctx, "ws://"+strings.TrimPrefix(server.URL, "http://"))
+		if conn != nil {
+			_ = conn.Close()
+		}
+		result <- err
+	}()
+	wait, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	select {
+	case <-upgrading:
+	case <-wait.Done():
+		t.Fatal("server did not receive the WebSocket upgrade request")
+	}
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("slow upgrade returned %v, want deadline exceeded", err)
+		}
+	case <-wait.Done():
+		t.Fatal("WebSocket upgrade outlived the dial timeout")
 	}
 }
