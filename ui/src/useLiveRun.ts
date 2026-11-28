@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isAbortError, RPCError, type API } from './transport';
-import type { Approval, RunEvent, RunStatus, SessionSummary, Snapshot } from './types';
+import type { Approval, RunEvent, RunStatus, Snapshot } from './types';
 
 interface ToolLog {
   id: string;
@@ -25,14 +25,14 @@ interface RunSubscription {
 
 interface Options {
   onSnapshot(snapshot: Snapshot): void;
-  onSessions(sessions: SessionSummary[]): void;
+  refreshSessions(client: API): Promise<unknown>;
   onError(cause: unknown): void;
   onNotice(message: string): void;
 }
 
 const idle: LiveRun = { runID: '', streamText: '', toolLogs: [], approval: null };
 
-export function useLiveRun({ onSnapshot, onSessions, onError, onNotice }: Options) {
+export function useLiveRun({ onSnapshot, refreshSessions, onError, onNotice }: Options) {
   const [run, setRun] = useState<LiveRun>(idle);
   const [approvingID, setApprovingID] = useState<string | null>(null);
   const current = useRef<RunSubscription | null>(null);
@@ -105,15 +105,14 @@ export function useLiveRun({ onSnapshot, onSessions, onError, onNotice }: Option
         const snapshot = await client.getSession(sessionId);
         if (!attached()) return;
         onSnapshot(snapshot);
-        const sessions = await client.listSessions();
-        if (attached()) onSessions(sessions);
+        await refreshSessions(client);
       } catch (cause) {
         if (attached()) onError(cause);
       } finally {
         if (attached()) reset();
       }
     }
-  }, [detach, onError, onNotice, onSessions, onSnapshot, reset]);
+  }, [detach, onError, onNotice, onSnapshot, refreshSessions, reset]);
 
   async function approve(allow: boolean) {
     const subscription = current.current;

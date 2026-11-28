@@ -2,6 +2,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 're
 import { API, HttpTransport, protocolVersion } from './transport';
 import { useLiveRun } from './useLiveRun';
 import { useSessionDraft } from './useSessionDraft';
+import { useSessionList } from './useSessionList';
 import { ArtifactsPane } from './Artifacts';
 import { Icon, type IconName } from './Icons';
 import { Markdown } from './Markdown';
@@ -16,7 +17,7 @@ export function App() {
   );
   const [api, setAPI] = useState<API | null>(null);
   const [workspace, setWorkspace] = useState('');
-  const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const { sessions, setListClient, loadSessions } = useSessionList();
   const [current, setCurrent] = useState<Snapshot | null>(null);
   const [name, setName] = useState('');
   const { prompt, setPrompt, editDraft, bindNewDraft } = useSessionDraft(current?.sessionId);
@@ -51,7 +52,7 @@ export function App() {
   const {
     runID, streamText, toolLogs, approval, approving,
     attach: attachRun, reset: resetRun, approve: decideApproval, cancel: cancelRun,
-  } = useLiveRun({ onSnapshot: setCurrent, onSessions: setSessions, onError: reportError, onNotice: setNotification });
+  } = useLiveRun({ onSnapshot: setCurrent, refreshSessions: loadSessions, onError: reportError, onNotice: setNotification });
   const busy = starting || Boolean(runID);
   const connected = api !== null;
   const activePath = useMemo(
@@ -74,15 +75,10 @@ export function App() {
   const workspaceName = workspace.replace(/\/$/, '').split(/[\\/]/).pop() || '当前工作区';
   const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
 
-  const loadSessions = useCallback(async (client: API) => {
-    const items = await client.listSessions();
-    setSessions(items);
-    return items;
-  }, []);
-
   const connect = useCallback(
     async (client: API) => {
       const generation = ++connectGenerationRef.current;
+      setListClient(client);
       setConnecting(true);
       resetRun();
       setError('');
@@ -92,7 +88,7 @@ export function App() {
           client.transport.workspaceLabel(),
           client.systemInfo(),
         ]);
-        if (connectGenerationRef.current !== generation) return;
+        if (connectGenerationRef.current !== generation || !items) return;
         if (info.protocolVersion.split('.')[0] !== protocolVersion.split('.')[0]) {
           throw new Error(`协议版本不兼容：客户端 ${protocolVersion}，服务端 ${info.protocolVersion}`);
         }
@@ -113,6 +109,7 @@ export function App() {
         }
       } catch (cause) {
         if (connectGenerationRef.current === generation) {
+          setListClient(null);
           setAPI(null);
           setError(errorMessage(cause));
         }
@@ -120,7 +117,7 @@ export function App() {
         if (connectGenerationRef.current === generation) setConnecting(false);
       }
     },
-    [attachRun, loadSessions, resetRun],
+    [attachRun, loadSessions, resetRun, setListClient],
   );
 
   useEffect(() => {

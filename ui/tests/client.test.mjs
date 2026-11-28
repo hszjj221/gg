@@ -53,6 +53,7 @@ beforeEach(() => {
     pendingSteer: null,
     pendingRename: null,
     pendingCreate: null,
+    pendingLists: [],
     pendingApproval: null,
     eventStream: null,
     eventRequests: [],
@@ -85,16 +86,17 @@ beforeEach(() => {
     switch (method) {
       case 'system.info':
         return response({ protocolVersion: '1.5', capabilities: fixture.capabilities });
-      case 'session.list':
-        return response(
-          fixture.sessions.map((item) => ({
-            id: item.sessionId,
-            name: item.sessionName,
-            preview: '',
-            messageCount: item.messages.length,
-            updatedAt: '2026-10-05T00:00:00Z',
-          })),
-        );
+      case 'session.list': {
+        const items = fixture.sessions.map((item) => ({
+          id: item.sessionId,
+          name: item.sessionName,
+          preview: '',
+          messageCount: item.messages.length,
+          updatedAt: '2026-10-05T00:00:00Z',
+        }));
+        if (fixture.pendingLists.length) await fixture.pendingLists.shift();
+        return response(items);
+      }
       case 'session.open':
       case 'session.get':
         return response(session);
@@ -274,6 +276,64 @@ test('A title blur saves without swallowing navigation or replacing the destinat
   assert.equal(title.value, '会话二');
   assert.equal(document.querySelector('#prompt').value, 'Destination draft');
   assert.ok(sessionButton('Renamed session one'));
+});
+
+async function editSessionTitle(value) {
+  const title = document.querySelector('.title-editor input');
+  await act(async () => title.focus());
+  await input(title, value);
+  await act(async () => title.blur());
+}
+
+test('An older session list cannot restore a superseded title', async () => {
+  await mountApp();
+  let finishList;
+  fixture.pendingLists.push(new Promise((resolve) => { finishList = resolve; }));
+
+  await editSessionTitle('Updated session one');
+  assert.equal(fixture.calls.filter((call) => call.method === 'session.list').length, 2);
+  await click(sessionButton('会话二'));
+  await editSessionTitle('Updated session two');
+  assert.ok(sessionButton('Updated session two'));
+
+  await act(async () => finishList());
+  assert.ok(sessionButton('Updated session one'));
+  assert.ok(sessionButton('Updated session two'));
+  assert.equal(sessionButton('会话二'), undefined);
+});
+
+test('An obsolete session list failure cannot replace the current status', async () => {
+  await mountApp();
+  let failList;
+  fixture.pendingLists.push(new Promise((_resolve, reject) => { failList = reject; }));
+  await editSessionTitle('First rename');
+  await click(sessionButton('会话二'));
+  await editSessionTitle('Newer rename');
+  assert.ok(sessionButton('Newer rename'));
+
+  await act(async () => failList(new Error('obsolete list request')));
+  assert.equal(document.querySelector('[role="alert"]')?.textContent, undefined);
+});
+
+test('A completed run publishes a newer session list than an earlier rename refresh', async () => {
+  await mountApp();
+  let finishList;
+  fixture.pendingLists.push(new Promise((resolve) => { finishList = resolve; }));
+  await editSessionTitle('Renamed before the run');
+  assert.equal(fixture.calls.filter((call) => call.method === 'session.list').length, 2);
+
+  await input(document.querySelector('#prompt'), 'Start a task');
+  await click(document.querySelector('[aria-label="发送消息"]'));
+  fixture.sessions[0].messages = [
+    { role: 'user', content: 'Start a task' },
+    { role: 'assistant', content: 'Run completed' },
+  ];
+  await publishRunEvent(1, 'run_completed');
+
+  const count = () => sessionButton('Renamed before the run').querySelector('.session-meta').textContent;
+  assert.match(count(), /2 条消息/);
+  await act(async () => finishList());
+  assert.match(count(), /2 条消息/);
 });
 
 test('A completed rename preserves a new title edit and Escape restores the saved name', async () => {
