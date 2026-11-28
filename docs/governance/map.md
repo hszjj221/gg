@@ -48,7 +48,7 @@ flowchart LR
 | 文档产物与文件库 | `artifact`、`library`、`app.PublishArtifact` | 各自维护元数据。应用发布流程负责版本检查及失败补偿。 |
 | 连接器、媒体和外部交互 | `connector`、`connector/google`、`mcp`、`browser`、`media`、`telegram` | OAuth token 及刷新归连接器；每会话 MCP、Chromium 和媒体客户端由工具资源所有者管理；Telegram 持有轮询偏移与会话映射。 |
 | 客户端协议 | `transport/jsonrpc`、`httpapi`、`stdio` | Go 定义协议方法、DTO 和错误。TS 维护消费端类型及 RPC/SSE 传输，UI 门禁通过回环用例验证两端契约。 |
-| 客户端交互与布局 | `ui/src/App.tsx`、`transport.ts`、`Artifacts.tsx`、`Markdown.tsx`、`styles.css` | App 持有当前会话镜像与连接，useSessionList 管理侧栏列表的读取顺序，useLiveRun 管理实时流与审批，useSessionDraft 管理按会话 ID 持久化的输入。浏览器 storage 同时保存本地偏好。Electron 主进程持有本地 daemon 生命周期和 IPC。 |
+| 客户端交互与布局 | `ui/src/App.tsx`、`transport.ts`、`Artifacts.tsx`、`Markdown.tsx`、`styles.css` | App 持有当前会话镜像、连接与明确选择的提交，useSessionList 管理侧栏列表的读取顺序，useLiveRun 管理实时流与审批，useSessionDraft 管理按会话 ID 持久化的输入。浏览器 storage 同时保存本地偏好。Electron 主进程持有本地 daemon 生命周期和 IPC。 |
 | 日志、构建与文档 | `runlog`、`Makefile`、GitHub Actions、各自的 npm scripts | runlog 负责 `GG_LOG_LEVEL` 与宿主的 JSON 日志，skills 负责发现及禁用开关。UI 与文档站独立构建，文档站同步明确列出的双语源文件。 |
 
 ## 技术方案及兼容边界

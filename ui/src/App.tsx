@@ -8,6 +8,10 @@ import { Icon, type IconName } from './Icons';
 import { Markdown } from './Markdown';
 import type { SessionSummary, SessionUpdate, Snapshot, TreeItem } from './types';
 
+interface ConnectionAttempt {
+  restoreSelection: boolean;
+}
+
 export function App() {
   const desktop = Boolean(window.ggDesktop);
   const [endpoint, setEndpoint] = useState(() => sessionStorage.getItem('gg.endpoint') || '');
@@ -46,7 +50,12 @@ export function App() {
   const renameRequestsRef = useRef(new Map<string, symbol>());
   const titleEditingRef = useRef(false);
   const titleSessionRef = useRef<string | undefined>(undefined);
-  const connectGenerationRef = useRef(0);
+  const connectionAttemptRef = useRef<ConnectionAttempt | null>(null);
+
+  const selectSnapshot = useCallback((snapshot: Snapshot | null) => {
+    setCurrent(snapshot);
+    if (snapshot) sessionStorage.setItem('gg.sessionId', snapshot.sessionId);
+  }, []);
 
   const reportError = useCallback((cause: unknown) => setError(errorMessage(cause)), []);
   const {
@@ -77,7 +86,10 @@ export function App() {
 
   const connect = useCallback(
     async (client: API) => {
-      const generation = ++connectGenerationRef.current;
+      const attempt: ConnectionAttempt = { restoreSelection: true };
+      connectionAttemptRef.current = attempt;
+      const isCurrent = () => connectionAttemptRef.current === attempt;
+      const canRestore = () => isCurrent() && attempt.restoreSelection;
       setListClient(client);
       setConnecting(true);
       resetRun();
@@ -88,7 +100,7 @@ export function App() {
           client.transport.workspaceLabel(),
           client.systemInfo(),
         ]);
-        if (connectGenerationRef.current !== generation || !items) return;
+        if (!isCurrent() || !items) return;
         if (info.protocolVersion.split('.')[0] !== protocolVersion.split('.')[0]) {
           throw new Error(`协议版本不兼容：客户端 ${protocolVersion}，服务端 ${info.protocolVersion}`);
         }
@@ -99,25 +111,30 @@ export function App() {
         const selected = items.find((item) => item.id === savedSessionID) || items[0];
         if (selected) {
           const snapshot = await client.openSession(selected.id);
-          if (connectGenerationRef.current !== generation) return;
-          setCurrent(snapshot);
-          sessionStorage.setItem('gg.sessionId', snapshot.sessionId);
+          if (!canRestore()) return;
+          selectSnapshot(snapshot);
           const active = client.supports('run.reattach') ? await client.activeRun(snapshot.sessionId) : null;
-          if (active && connectGenerationRef.current === generation) void attachRun(client, active);
+          if (active && canRestore()) void attachRun(client, active);
         } else {
-          setCurrent(null);
+          selectSnapshot(null);
         }
       } catch (cause) {
-        if (connectGenerationRef.current === generation) {
+        if (canRestore()) {
+          connectionAttemptRef.current = null;
+          setConnecting(false);
           setListClient(null);
+          selectSnapshot(null);
           setAPI(null);
           setError(errorMessage(cause));
         }
       } finally {
-        if (connectGenerationRef.current === generation) setConnecting(false);
+        if (isCurrent()) {
+          attempt.restoreSelection = false;
+          setConnecting(false);
+        }
       }
     },
-    [attachRun, loadSessions, resetRun, setListClient],
+    [attachRun, loadSessions, resetRun, selectSnapshot, setListClient],
   );
 
   useEffect(() => {
@@ -126,20 +143,23 @@ export function App() {
       if (savedToken) void connect(new API(new HttpTransport(sessionStorage.getItem('gg.endpoint') || '', savedToken)));
       return;
     }
+    let disposed = false;
     void (async () => {
       try {
         const conn = await window.ggDesktop?.getConnection();
+        if (disposed) return;
         if (!conn) throw new Error('Electron bridge is unavailable');
         await connect(new API(new HttpTransport(conn.endpoint, conn.token, conn.workspace)));
       } catch (cause) {
-        setError(errorMessage(cause));
+        if (!disposed) setError(errorMessage(cause));
       }
     })();
+    return () => { disposed = true; };
   }, [connect, desktop]);
 
   useEffect(
     () => () => {
-      connectGenerationRef.current += 1;
+      connectionAttemptRef.current = null;
     },
     [],
   );
@@ -256,8 +276,7 @@ export function App() {
     await action(async () => {
       const snapshot = await api.createSession('', profile);
       if (!current) bindNewDraft(snapshot.sessionId);
-      setCurrent(snapshot);
-      sessionStorage.setItem('gg.sessionId', snapshot.sessionId);
+      selectSnapshot(snapshot);
       setView('chat');
       setSearch('');
       setMobileSidebar(false);
@@ -274,8 +293,7 @@ export function App() {
     if (current?.sessionId === sessionId) return;
     await action(async () => {
       const snapshot = await api.openSession(sessionId);
-      setCurrent(snapshot);
-      sessionStorage.setItem('gg.sessionId', snapshot.sessionId);
+      selectSnapshot(snapshot);
       const active = api.supports('run.reattach') ? await api.activeRun(snapshot.sessionId) : null;
       if (active) void attachRun(api, active);
     });
@@ -289,14 +307,14 @@ export function App() {
     if (!api || !current || busy || name.trim() === current.sessionName) return;
     const sessionId = current.sessionId;
     const request = Symbol();
-    const connectionGeneration = connectGenerationRef.current;
+    const connection = connectionAttemptRef.current;
     renameRequestsRef.current.set(sessionId, request);
     setError('');
     try {
       const renamed = await api.renameSession(sessionId, name.trim());
       if (
         renameRequestsRef.current.get(sessionId) !== request ||
-        connectGenerationRef.current !== connectionGeneration
+        connectionAttemptRef.current !== connection
       ) return;
       setCurrent((selected) =>
         selected?.sessionId === sessionId ? { ...selected, sessionName: renamed.sessionName } : selected,
@@ -305,7 +323,7 @@ export function App() {
     } catch (cause) {
       if (
         renameRequestsRef.current.get(sessionId) === request &&
-        connectGenerationRef.current === connectionGeneration
+        connectionAttemptRef.current === connection
       ) {
         setError(errorMessage(cause));
       }
@@ -318,8 +336,7 @@ export function App() {
     if (!api || !current || busy || actionLockRef.current) return;
     await action(async () => {
       const update = await api.sessionAction(current.sessionId, actionName, nodeId);
-      setCurrent(updateToSnapshot(update, current.modelName));
-      sessionStorage.setItem('gg.sessionId', update.sessionId);
+      selectSnapshot(updateToSnapshot(update, current.modelName));
       if (update.draft !== undefined) editDraft(update.sessionId, update.draft);
       if (update.notice) setNotification(update.notice);
       else if (actionName === 'clone') setNotification('已复制会话，可以从这里继续。');
@@ -331,6 +348,7 @@ export function App() {
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!api || busy || actionLockRef.current || !prompt.trim()) return;
+    stopRestoringSelection();
     let snapshot = current;
     const text = prompt.trim();
     setPrompt('');
@@ -340,9 +358,8 @@ export function App() {
     try {
       if (!snapshot) {
         snapshot = await api.createSession('', profile);
-        sessionStorage.setItem('gg.sessionId', snapshot.sessionId);
         bindNewDraft(snapshot.sessionId);
-        setCurrent(snapshot);
+        selectSnapshot(snapshot);
         await loadSessions(api);
       }
       const sessionID = snapshot.sessionId;
@@ -383,8 +400,14 @@ export function App() {
     }
   }
 
+  function stopRestoringSelection() {
+    const connection = connectionAttemptRef.current;
+    if (connection) connection.restoreSelection = false;
+  }
+
   async function action(work: () => Promise<void>) {
     if (actionLockRef.current) return;
+    stopRestoringSelection();
     actionLockRef.current = true;
     setActionPending(true);
     setError('');

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { createServer } from 'vite';
 import react from '@vitejs/plugin-react';
-import { act, createElement } from 'react';
+import { act, createElement, StrictMode } from 'react';
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', {
   url: 'http://gg.test',
@@ -54,6 +54,8 @@ beforeEach(() => {
     pendingRename: null,
     pendingCreate: null,
     pendingLists: [],
+    pendingOpen: new Map(),
+    pendingActive: new Map(),
     pendingApproval: null,
     eventStream: null,
     eventRequests: [],
@@ -98,6 +100,8 @@ beforeEach(() => {
         return response(items);
       }
       case 'session.open':
+        await fixture.pendingOpen.get(params.sessionId);
+        return response(session);
       case 'session.get':
         return response(session);
       case 'session.create': {
@@ -127,7 +131,7 @@ beforeEach(() => {
           );
         return response({ runId: 'run1' });
       case 'run.active':
-        return response(null);
+        return response((await fixture.pendingActive.get(params.sessionId)) ?? null);
       case 'run.get':
         return response(fixture.runStatus);
       case 'run.approve':
@@ -353,6 +357,121 @@ test('A completed rename preserves a new title edit and Escape restores the save
   ));
   assert.equal(title.value, 'First saved title');
   assert.equal(fixture.calls.filter((call) => call.method === 'session.rename').length, 1);
+});
+
+for (const outcome of ['resolves', 'rejects']) {
+  test(`User navigation wins when the initial session open ${outcome} late`, async () => {
+    sessionStorage.setItem('gg.sessionId', 's1');
+    sessionStorage.setItem('gg.draft.s2', 'Keep destination draft');
+    let finishOpen;
+    fixture.pendingOpen.set('s1', new Promise((resolve, reject) => {
+      finishOpen = outcome === 'resolves' ? resolve : () => reject(new Error('late initial open'));
+    }));
+    await act(async () => root.render(createElement(App)));
+    assert.ok(fixture.calls.some((call) => call.method === 'session.open' && call.params.sessionId === 's1'));
+    await click(sessionButton('会话二'));
+    assert.equal(document.querySelector('.title-editor input')?.value, '会话二');
+
+    await act(async () => finishOpen());
+    assert.equal(document.querySelector('.title-editor input')?.value, '会话二');
+    assert.equal(document.querySelector('#prompt')?.value, 'Keep destination draft');
+    assert.equal(sessionStorage.getItem('gg.sessionId'), 's2');
+  });
+}
+
+test('A late active run from the initial session does not attach after navigation', async () => {
+  fixture.capabilities = ['run.reattach'];
+  let finishActiveRun;
+  fixture.pendingActive.set('s1', new Promise((resolve) => { finishActiveRun = resolve; }));
+  await mountApp();
+  await click(sessionButton('会话二'));
+  assert.equal(document.querySelector('.title-editor input')?.value, '会话二');
+
+  await act(async () => finishActiveRun({
+    id: 'previous-session-run', sessionId: 's1', done: false, firstSequence: 1, lastSequence: 0,
+    pendingApprovals: [],
+  }));
+  assert.deepEqual(fixture.eventRequests, []);
+  assert.equal(document.querySelector('.title-editor input')?.value, '会话二');
+});
+
+test('The initial session attaches its active run when the selection is still current', async () => {
+  fixture.capabilities = ['run.reattach'];
+  fixture.pendingActive.set('s1', Promise.resolve({
+    id: 'restored-run', sessionId: 's1', done: false, firstSequence: 1, lastSequence: 2,
+    pendingApprovals: [{ id: 'restored-approval', request: { toolName: 'write', summary: 'Pending write' } }],
+  }));
+  await mountApp();
+  assert.deepEqual(fixture.eventRequests, ['/events?runId=restored-run&after=0']);
+  assert.match(document.querySelector('.approval-card')?.textContent || '', /Pending write/);
+});
+
+test('The initial session failure is visible if no other selection takes over', async () => {
+  let failOpen;
+  fixture.pendingOpen.set('s1', new Promise((_resolve, reject) => { failOpen = reject; }));
+  await act(async () => root.render(createElement(App)));
+  await act(async () => failOpen(new Error('initial session failed')));
+  assert.match(document.querySelector('[role="alert"]')?.textContent || '', /initial session failed/);
+});
+
+test('A rename from a failed connection cannot overwrite its startup error', async () => {
+  fixture.capabilities = ['run.reattach'];
+  let failActive;
+  fixture.pendingActive.set('s1', new Promise((_resolve, reject) => { failActive = reject; }));
+  await mountApp();
+
+  let failRename;
+  fixture.pendingRename = new Promise((_resolve, reject) => { failRename = reject; });
+  await editSessionTitle('Rename on the failed connection');
+  await act(async () => failActive(new Error('initial active run check failed')));
+  assert.match(document.querySelector('[role="alert"]')?.textContent || '', /active run check failed/);
+
+  await act(async () => failRename(new Error('late rename failed')));
+  assert.match(document.querySelector('[role="alert"]')?.textContent || '', /active run check failed/);
+});
+
+test('A failed connection cannot leave its selected session visible under the next server', async () => {
+  fixture.capabilities = ['run.reattach'];
+  sessionStorage.setItem('gg.draft.s1', 'Previous server draft');
+  let failActive;
+  fixture.pendingActive.set('s1', new Promise((_resolve, reject) => { failActive = reject; }));
+  await mountApp();
+  await act(async () => failActive(new Error('initial active run check failed')));
+  assert.match(document.querySelector('[role="alert"]')?.textContent || '', /active run check failed/);
+
+  fixture.sessions = [{ sessionId: 's3', sessionName: 'Other server', modelName: 'test:model', messages: [], treeItems: [] }];
+  let finishOpen;
+  fixture.pendingOpen.set('s3', new Promise((resolve) => { finishOpen = resolve; }));
+  await input(document.querySelector('#endpoint'), 'http://second.test');
+  await act(async () => document.querySelector('.connect-form').dispatchEvent(
+    new window.Event('submit', { bubbles: true, cancelable: true }),
+  ));
+  assert.equal(document.querySelector('.title-editor input')?.value, undefined);
+  assert.equal(document.querySelector('#prompt')?.value, '');
+
+  await act(async () => finishOpen());
+  assert.equal(document.querySelector('.title-editor input')?.value, 'Other server');
+  assert.equal(sessionStorage.getItem('gg.sessionId'), 's3');
+});
+
+test('A disposed desktop bridge lookup cannot start another connection', async () => {
+  const connection = { endpoint: '', token: 'desktop-token', workspace: '/fixture' };
+  let finishFirstLookup;
+  const firstLookup = new Promise((resolve) => { finishFirstLookup = resolve; });
+  let lookups = 0;
+  window.ggDesktop = { getConnection: () => ++lookups === 1 ? firstLookup : Promise.resolve(connection) };
+  await act(async () => root.render(createElement(StrictMode, null, createElement(App))));
+  assert.equal(lookups, 2);
+  assert.equal(document.querySelector('.title-editor input')?.value, '会话一');
+
+  let finishOpen;
+  fixture.pendingOpen.set('s2', new Promise((resolve) => { finishOpen = resolve; }));
+  await click(sessionButton('会话二'));
+  await act(async () => finishFirstLookup(connection));
+  assert.equal(fixture.calls.filter((call) => call.method === 'system.info').length, 1);
+
+  await act(async () => finishOpen());
+  assert.equal(document.querySelector('.title-editor input')?.value, '会话二');
 });
 
 for (const trigger of ['button', 'shortcut']) {
