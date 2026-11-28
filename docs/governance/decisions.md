@@ -65,3 +65,11 @@ React App 同时管理界面、会话动作和 SSE 订阅。审批 RPC 回执依
 session.create 曾在 RPC 层先校验 profile，再调用应用层重复校验。让 RPC 负责全部校验会使其他宿主绕过业务规则；重复校验会让允许值和失败顺序漂移。应用层现在验证覆盖项并返回 invalid_profile。RPC 继续处理输入空白及将该错误映射到原来的 -32602，错误消息和数据形状均保留。传输包到 config 的生产依赖由 Go 检查禁止。
 
 ggd HTTP 参数在后台通道和实例锁之前统一验证，删除了监听前的重复分支。启动用例确认缺少令牌和未经授权的远程地址保持退出码与错误提示。
+
+## ADR-008 · 调度定义拥有触发规则，agent 拥有无人值守审批
+
+状态：已实施。
+
+同一任务的超时默认值和无人值守提示原先由存储、CLI 和 daemon 重复拼装，手动摘要还跳过了 timeout。可以把手动运行改为完整 daemon 执行，但这会改变当前工作区、流式输出及历史记录。采用由 scheduler.Job 统一 timeout 与触发提示。保留手动和定时提示的原文、时区和入口编排，手动摘要现在按任务 timeout 记录超时。
+
+删除 scheduler 的审批类型别名，CLI 和 daemon 直接使用 agent 的同一策略。scheduler 不再依赖 agent，Go 测试保证依赖方向。同步中英文文档中的 nil approver、E/M/U 和 --allow-all 说明。

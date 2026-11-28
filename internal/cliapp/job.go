@@ -9,6 +9,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/hszjj221/gg/internal/agent"
 	"github.com/hszjj221/gg/internal/app"
 	"github.com/hszjj221/gg/internal/bootstrap"
 	"github.com/hszjj221/gg/internal/config"
@@ -360,6 +361,8 @@ func runJobRun(ctx context.Context, cfg config.Config, options Options, store *s
 		return 1
 	}
 	if job.ProactiveDigest {
+		rctx, cancel := context.WithTimeout(ctx, job.RunTimeout())
+		defer cancel()
 		started := time.Now()
 		source := options.DigestSource
 		if source == nil {
@@ -367,7 +370,7 @@ func runJobRun(ctx context.Context, cfg config.Config, options Options, store *s
 		}
 		var result proactive.DigestResult
 		if err == nil {
-			result, err = proactive.RunDigest(ctx, proactive.DigestOptions{
+			result, err = proactive.RunDigest(rctx, proactive.DigestOptions{
 				Profile: job.Profile, HomeDir: cfg.HomeDir, Now: started, Writer: stdout, Source: source,
 			})
 		}
@@ -379,6 +382,9 @@ func runJobRun(ctx context.Context, cfg config.Config, options Options, store *s
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			rec.Status, rec.Summary = "error", err.Error()
+			if rctx.Err() == context.DeadlineExceeded {
+				rec.Status, rec.Summary = "timeout", "manual run exceeded job timeout"
+			}
 			code = 1
 		}
 		if err := store.AppendRun(rec); err != nil {
@@ -436,17 +442,11 @@ func runJobRun(ctx context.Context, cfg config.Config, options Options, store *s
 			fmt.Fprintln(stderr, "close conversation:", err)
 		}
 	}()
-	prompt := fmt.Sprintf("[Manual trigger of scheduled job %q. You are running unattended: no human will see approval prompts, so only tools permitted by policy will execute. Complete the task and finish with a concise summary.]\n\n%s",
-		job.Name, job.Prompt)
-	approver := scheduler.UnattendedApprover{AllowOrdinary: job.AllowOrdinary}
-	timeout := job.Timeout
-	if timeout <= 0 {
-		timeout = scheduler.DefaultTimeout
-	}
-	rctx, cancel := context.WithTimeout(ctx, timeout)
+	approver := agent.UnattendedApprover{AllowOrdinary: job.AllowOrdinary}
+	rctx, cancel := context.WithTimeout(ctx, job.RunTimeout())
 	defer cancel()
 	started := time.Now()
-	code := runPrompt(rctx, executor, prompt, stdout, stderr, false, false, approver, nil)
+	code := runPrompt(rctx, executor, job.AgentPrompt(time.Time{}), stdout, stderr, false, false, approver, nil)
 	rec := scheduler.RunRecord{
 		JobID: job.ID, JobName: job.Name,
 		StartedAt: started, FinishedAt: time.Now(),

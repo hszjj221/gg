@@ -7,8 +7,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/hszjj221/gg/internal/agent"
 )
 
 func openTestStore(t *testing.T) *Store {
@@ -127,28 +125,6 @@ func TestRunLogAppendRead(t *testing.T) {
 	recs, _ = s.ReadRuns(0)
 	if len(recs) != 3 {
 		t.Errorf("ReadRuns(0) = %d records, want 3", len(recs))
-	}
-}
-
-func TestUnattendedApprover(t *testing.T) {
-	ctx := t.Context()
-	deny := UnattendedApprover{}
-	d, err := deny.Approve(ctx, agent.ApprovalRequest{ToolName: "write"})
-	if err != nil || d.Allow {
-		t.Errorf("default approver = %+v,%v; want deny", d, err)
-	}
-	allow := UnattendedApprover{AllowOrdinary: true}
-	d, err = allow.Approve(ctx, agent.ApprovalRequest{ToolName: "write"})
-	if err != nil || !d.Allow {
-		t.Errorf("AllowOrdinary approver = %+v,%v; want allow", d, err)
-	}
-	d, err = allow.Approve(ctx, agent.ApprovalRequest{ToolName: "bash", Risk: agent.ApprovalRiskDangerous, RiskReason: "rm -rf targets /"})
-	if err != nil || d.Allow || !strings.Contains(d.Reason, "rm -rf targets /") {
-		t.Errorf("AllowOrdinary should still deny dangerous commands, got %+v,%v", d, err)
-	}
-	d, err = allow.Approve(ctx, agent.ApprovalRequest{ToolName: "bash", Risk: agent.ApprovalRiskConfirm, RiskReason: "jev noul 0.9 > 0.7; confirmation required"})
-	if err != nil || d.Allow || !strings.Contains(d.Reason, "confirmation required") {
-		t.Errorf("AllowOrdinary should deny model-confirmation commands, got %+v,%v", d, err)
 	}
 }
 

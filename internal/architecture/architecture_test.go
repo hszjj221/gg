@@ -21,7 +21,7 @@ func TestPackageBoundaries(t *testing.T) {
 		"agent":     {"cliapp", "daemon", "transport"},
 		"app":       {"cliapp", "daemon", "transport"},
 		"config":    {"cliapp", "daemon", "transport"},
-		"scheduler": {"cliapp", "daemon", "transport"},
+		"scheduler": {"agent", "cliapp", "daemon", "transport"},
 		"session":   {"cliapp", "daemon", "transport"},
 		"cliapp":    {"daemon", "transport"},
 		"daemon":    {"cliapp"},

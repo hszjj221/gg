@@ -277,3 +277,20 @@ func TestJobWorkspaceIDRoundTrip(t *testing.T) {
 		t.Fatalf("workspace missing in %s", raw)
 	}
 }
+
+func TestJobAgentPromptUsesTriggerAndTimezone(t *testing.T) {
+	job := Job{Name: "report", Prompt: "Summarize changes", Timezone: "UTC"}
+	fired := time.Date(2026, 11, 28, 15, 20, 0, 0, time.FixedZone("UTC+8", 8*60*60))
+	tests := []struct {
+		firedAt time.Time
+		want    string
+	}{
+		{time.Time{}, "[Manual trigger of scheduled job \"report\". You are running unattended: no human will see approval prompts, so only tools permitted by policy will execute. Complete the task and finish with a concise summary.]\n\nSummarize changes"},
+		{fired, "[Scheduled job \"report\" fired at 2026-11-28 07:20 UTC. You are running unattended: no human will see approval prompts, so only tools permitted by policy will execute. Complete the task and finish with a concise summary of what you did.]\n\nSummarize changes"},
+	}
+	for _, tc := range tests {
+		if got := job.AgentPrompt(tc.firedAt); got != tc.want {
+			t.Errorf("prompt for %v = %q, want %q", tc.firedAt, got, tc.want)
+		}
+	}
+}

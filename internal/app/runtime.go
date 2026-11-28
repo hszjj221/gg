@@ -219,7 +219,7 @@ func (m *Manager) StartTurn(parent context.Context, sessionID, prompt string, re
 // StartTurnWithApprover starts a turn with an explicit approver instead of the
 // interactive one. It exists for unattended execution (e.g. scheduled jobs)
 // where no human is available to answer approval prompts; callers pass a
-// policy approver such as scheduler.UnattendedApprover.
+// policy approver such as agent.UnattendedApprover.
 func (m *Manager) StartTurnWithApprover(parent context.Context, sessionID, prompt string, approver agent.Approver) (*Run, error) {
 	return m.startTurn(parent, sessionID, prompt, func(*Run) agent.Approver { return approver })
 }

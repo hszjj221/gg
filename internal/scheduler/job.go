@@ -23,8 +23,7 @@ const (
 	KindCron Kind = "cron"
 )
 
-// DefaultTimeout bounds a single job execution.
-const DefaultTimeout = 10 * time.Minute
+const defaultTimeout = 10 * time.Minute
 
 // Job runs an agent prompt or a local proactive digest at the scheduled time.
 type Job struct {
@@ -34,7 +33,7 @@ type Job struct {
 	Schedule        string `json:"schedule"` // cron: 5-field expression; once: RFC3339 timestamp
 	Prompt          string `json:"prompt"`
 	Profile         string `json:"profile,omitempty"`          // empty inherits the caller's runtime profile
-	ProactiveDigest bool   `json:"proactive_digest,omitempty"` // local stub digest, without an agent turn
+	ProactiveDigest bool   `json:"proactive_digest,omitempty"` // local digest, without an agent turn
 	Timezone        string `json:"timezone"`
 	Workspace       string `json:"workspace,omitempty"` // workspace dir the job was created from (legacy; kept for jobs created before workspace IDs were bound)
 	// WorkspaceID is the stable workspace the job runs in. It takes
@@ -48,6 +47,28 @@ type Job struct {
 	LastRun       *time.Time    `json:"last_run,omitempty"`
 	NextRun       *time.Time    `json:"next_run,omitempty"`
 	RunCount      int           `json:"run_count"`
+}
+
+// RunTimeout resolves the timeout for both scheduled and manual firings.
+// Old job files can omit or specify zero for the timeout.
+func (j Job) RunTimeout() time.Duration {
+	if j.Timeout > 0 {
+		return j.Timeout
+	}
+	return defaultTimeout
+}
+
+// AgentPrompt adds the common unattended execution instructions. A zero
+// firedAt identifies a manual trigger; scheduled times use the job timezone.
+func (j Job) AgentPrompt(firedAt time.Time) string {
+	trigger := fmt.Sprintf("Manual trigger of scheduled job %q", j.Name)
+	summary := "a concise summary"
+	if !firedAt.IsZero() {
+		trigger = fmt.Sprintf("Scheduled job %q fired at %s", j.Name, firedAt.In(j.Location()).Format("2006-01-02 15:04 MST"))
+		summary = "a concise summary of what you did"
+	}
+	return fmt.Sprintf("[%s. You are running unattended: no human will see approval prompts, so only tools permitted by policy will execute. Complete the task and finish with %s.]\n\n%s",
+		trigger, summary, j.Prompt)
 }
 
 // RunRecord is an append-only log entry for one job execution.

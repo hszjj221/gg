@@ -7,23 +7,15 @@ import (
 	"runtime/debug"
 	"sync"
 	"time"
-
-	"github.com/hszjj221/gg/internal/agent"
 )
 
 // Executor runs one job firing. It is implemented by the daemon, which has
 // access to the agent runtime; the core here stays testable with fakes.
-// UnattendedApprover below is the one piece that depends on the agent
-// package: it expresses the approval policy for unattended runs.
 type Executor interface {
 	// Execute runs job and returns a short human-readable summary plus the
 	// session path where the run can be inspected.
 	Execute(ctx context.Context, job Job) (summary string, sessionPath string, err error)
 }
-
-// UnattendedApprover is the scheduled-run approval policy. The canonical
-// implementation lives in agent so every unattended entry point shares it.
-type UnattendedApprover = agent.UnattendedApprover
 
 // idlePollInterval is how long the loop sleeps when no job is scheduled.
 const idlePollInterval = 30 * time.Second
@@ -315,11 +307,7 @@ func (s *Scheduler) executeJob(ctx context.Context, job Job) {
 		delete(s.running, job.ID)
 		s.mu.Unlock()
 	}()
-	timeout := job.Timeout
-	if timeout <= 0 {
-		timeout = DefaultTimeout
-	}
-	ectx, cancel := context.WithTimeout(ctx, timeout)
+	ectx, cancel := context.WithTimeout(ctx, job.RunTimeout())
 	defer cancel()
 
 	started := s.clock()

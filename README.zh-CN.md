@@ -52,7 +52,7 @@ flowchart TB
 
 ### 安全模型
 
-工具以当前用户的权限运行。agent runner 里 nil approver 表示放行，所以每个会跑工具的调用方都显式传入 approver。CLI 策略在 `internal/cliapp`。
+工具以当前用户的权限运行。未提供 approver 时，runner 使用 `agent.DefaultApprover`。它放行只读和普通请求，拒绝危险、需要确认或风险标签未知的请求，也拒绝声明了 E/M/U 后果的请求。CLI 审批模式由 `internal/cliapp` 实现。
 
 | 模式 | 有终端 | 没有终端 | 危险 `bash` |
 | --- | --- | --- | --- |

@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/hszjj221/gg/internal/agent"
 	"github.com/hszjj221/gg/internal/app"
 	"github.com/hszjj221/gg/internal/config"
 	"github.com/hszjj221/gg/internal/proactive"
@@ -41,19 +42,15 @@ func (e *daemonJobExecutor) Execute(ctx context.Context, job scheduler.Job) (str
 		})
 		return result.Summary, "", err
 	}
-	name := fmt.Sprintf("scheduler/%s-%s", sanitizeJobName(job.Name), time.Now().Format("20060102-150405"))
+	firedAt := time.Now()
+	name := fmt.Sprintf("scheduler/%s-%s", sanitizeJobName(job.Name), firedAt.Format("20060102-150405"))
 	e.logger.Info("scheduled job started", "job", job.Name, "session", name)
 	snap, err := e.rt.CreateSessionInWorkspaceWithProfile(name, resolveJobWorkspaceRef(job, e.rt.WorkspaceRegistry()), job.Profile)
 	if err != nil {
 		return "", "", fmt.Errorf("create scheduler session: %w", err)
 	}
-	firedAt := time.Now().In(job.Location()).Format("2006-01-02 15:04 MST")
-	prompt := fmt.Sprintf(
-		"[Scheduled job %q fired at %s. You are running unattended: no human will see approval prompts, so only tools permitted by policy will execute. Complete the task and finish with a concise summary of what you did.]\n\n%s",
-		job.Name, firedAt, job.Prompt,
-	)
-	approver := scheduler.UnattendedApprover{AllowOrdinary: job.AllowOrdinary}
-	run, err := e.rt.StartTurnWithApprover(ctx, snap.SessionID, prompt, approver)
+	approver := agent.UnattendedApprover{AllowOrdinary: job.AllowOrdinary}
+	run, err := e.rt.StartTurnWithApprover(ctx, snap.SessionID, job.AgentPrompt(firedAt), approver)
 	if err != nil {
 		return "", snap.SessionPath, fmt.Errorf("start scheduled turn: %w", err)
 	}

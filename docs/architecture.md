@@ -32,7 +32,7 @@ flowchart LR
 | `internal/cliapp` | CLI composition only (one-shot prompts, line-based interactive mode, management commands). Business behavior delegates to `app.Service`. |
 | `internal/userprofile` | User profile (`~/.gg/USER.md`): load, parse, and render the "who you are" system block. |
 | `internal/memory` | Structured memory store (`~/.gg/memory/`): curated `MEMORY.md`, daily logs `YYYY-MM-DD.md`, `people/` and `groups/` notes, legacy `memory.md` migration, daily-log pruning, and keyword search. |
-| `internal/scheduler` | Cron/once job definitions, file-locked JSON store (`~/.gg/scheduler/`), the firing loop, and the unattended approval policy. The daemon provides the `Executor`; the core never imports the agent runtime except for the approver types. |
+| `internal/scheduler` | Cron/once job definitions, file-locked JSON store (`~/.gg/scheduler/`), the firing loop, and shared trigger rules. The daemon supplies the `Executor`; the runner's approval policy lives in `agent`. |
 | `internal/artifact` | Versioned agent-produced deliverables: `~/.gg/artifacts/<id>/` holds `artifact.json` plus immutable `v1.md`, `v2.md`, … Create/version/publish/remove; markdown and HTML types; owner-only permissions (0600 files, 0700 dir). Version allocation and publish marking are serialized with an flock on `artifacts.lock`. |
 | `internal/library` | The user's curated file collection (`~/.gg/library/`): flat files plus `index.json` (`id`, `name`, `source`, `size`, `added_at`). Accepts uploads (`Add`) and in-memory content (`AddBytes`, used by artifact publish). Mutations are serialized with an flock on `library.lock`; `index.json` is a reserved name and collisions are case-insensitive. |
 | `internal/filelock` | Cross-process exclusive file locking (flock) shared by the artifact and library stores; explicit error on platforms without flock. |
@@ -85,7 +85,7 @@ CLI `--profile personal` sets `Config.Profile`, selecting a personal identity, `
 1. **Store**: `~/.gg/scheduler/jobs.json` (definitions, written atomically via rename) and `runs.jsonl` (append-only run log, one JSON object per line). All `jobs.json` read-modify-write cycles are serialized with an `flock` on `jobs.lock` (Linux/macOS only), so the CLI and the daemon can edit jobs concurrently. Pure reads use `View` and never rewrite the file. State files are owner-only (`0600`, directory `0700`), matching session and memory persistence.
 2. **Loop**: the daemon runs `Scheduler.Run(ctx)` in the background (`ggd --no-scheduler` disables it). The wait for the next firing is capped at 30s so jobs added or resumed by the CLI while the loop sleeps are picked up promptly. Each tick advances a due job's persisted `NextRun` before dispatching its goroutine, so a long run can never make the loop spin on the same firing; a firing that arrives while the previous run is still in flight is recorded once as "skipped" and its `NextRun` advanced as well. A per-job in-memory guard still prevents overlapping executions. Transient store errors — including a failed startup reconciliation — are reported to the daemon's stderr and retried instead of killing the loop.
 3. **Execution**: every firing runs one agent turn in a fresh session (`scheduler/<name>-<timestamp>`) via `app.Runtime.StartTurnWithApprover`, so runs are auditable and resumable. The job's `Timeout` (default 10m) bounds the turn. A job records the workspace directory it was created from; the daemon only fires jobs whose workspace matches its own (jobs created before workspace tracking, with an empty value, fire anywhere).
-4. **Approval policy**: `scheduler.UnattendedApprover` denies every approval-gated tool by default; a job created with `--allow-all` opts in. Dangerous shell commands are denied even with `--allow-all`. This is injected explicitly — the scheduler never relies on a nil approver, which the runner would treat as "allow everything".
+4. **Approval policy**: Launchers inject `agent.UnattendedApprover`. Read-only calls are allowed. `--allow-all` permits ordinary calls. Dangerous and confirmation-required risks stay denied, and asserted E/M/U requires a matching standing grant in unattended runs.
 5. **Restart semantics**: cron jobs are rescheduled from the current time (missed firings are not caught up); a past-due once job that never ran fires once on daemon startup. The daemon writes `~/.gg/ggd.pid` so `gg job add` can warn when no daemon is alive to fire jobs.
 
 ## Daemon channels and supervision
@@ -231,7 +231,7 @@ The three layers, from most to least trusted:
 
 ## Security model
 
-Tool use runs as the user. Approval is the gate for writes and other side effects. A nil approver in the agent runner does not mean allow: it falls back to `agent.DefaultApprover`, which denies `dangerous` and `confirm` risks when no human can answer and lets ordinary and read-only calls run. The CLI passes an approver on purpose; its `--approval auto` no longer uses nil.
+Tool use runs as the user. With no approver supplied, the runner uses `agent.DefaultApprover`. It allows ordinary and read-only calls and denies dangerous, confirmation-required, or unknown risks and asserted E/M/U consequences. The application applies matching standing authorizations through its existing grant layer. The CLI supplies an explicit approver for `--approval auto`.
 
 ### Approval modes
 
@@ -246,11 +246,9 @@ The CLI policy lives in `internal/cliapp`. It applies to one-shot prompts (`gg -
 
 "Terminal" means stdin and stderr are both terminals, which is what the line prompt can actually use. Clearly read-only `bash` commands skip the prompt in every mode. `edit`, `write`, and the other approval-gated tools are not read-only. Writes into the workspace agent area (`.gg/agent/`) stay pre-approved, as before.
 
-`requireApproval:false` from a transport client does not disable policy:
-calls classified `dangerous` or `confirm` are denied when no human approver
-is attached, exactly like an unattended scheduled run.
+A transport client can use `requireApproval:false` to select the default runner policy. Ordinary tool calls skip the interactive prompt, while asserted E/M/U consequences and `dangerous`/`confirm` risks still use the existing authorization rules.
 
-The Web and desktop clients keep the daemon's `runApprover`: the UI asks, and a missing answer does not become an allow. That includes read-only `bash` and a model decision to run; the UI approver does not special-case risk. Scheduled jobs use `scheduler.UnattendedApprover` (deny by default, `--allow-all` opts in, dangerous `bash` and risk-check confirmations still denied).
+The Web and desktop clients keep the daemon's interactive `runApprover`, which waits for the user response. For scheduled runs the launcher supplies `agent.UnattendedApprover` and the job's ordinary-tool opt-in.
 
 ### Command classifier
 

@@ -458,9 +458,10 @@ func TestUnattendedApproverDeniesWithoutAllowOrdinary(t *testing.T) {
 
 func TestUnattendedApproverNeverAllowsDangerous(t *testing.T) {
 	for _, risk := range []string{ApprovalRiskDangerous, ApprovalRiskConfirm} {
-		got, _ := UnattendedApprover{AllowOrdinary: true}.Approve(context.Background(), ApprovalRequest{Risk: risk})
-		if got.Allow {
-			t.Fatalf("risk %q allowed unattended", risk)
+		req := ApprovalRequest{ToolName: "bash", Risk: risk, RiskReason: "requires review"}
+		got, err := UnattendedApprover{AllowOrdinary: true}.Approve(t.Context(), req)
+		if err != nil || got.Allow || !strings.Contains(got.Reason, req.RiskReason) {
+			t.Fatalf("unattended %q = %+v, %v; want denial with reason", risk, got, err)
 		}
 	}
 }

@@ -535,6 +535,51 @@ func TestJobRunAppliesTimeout(t *testing.T) {
 	}
 }
 
+type timeoutDigestSource struct{}
+
+func (timeoutDigestSource) EmailSummary(ctx context.Context, _ time.Time) (string, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		return "missing job deadline", nil
+	}
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+func (timeoutDigestSource) CalendarReminder(context.Context, time.Time) (string, error) {
+	return "no calendar events", nil
+}
+
+func TestManualDigestJobAppliesTimeout(t *testing.T) {
+	var stdout, stderr strings.Builder
+	opts := jobTestOptions(t.TempDir(), &stdout, &stderr)
+	opts.DigestSource = timeoutDigestSource{}
+	ctx := context.Background()
+	args := []string{"job", "add", "--in", "30m", "--name", "digest", "--proactive-digest", "--timeout", "35ms"}
+	if code := Run(ctx, args, opts); code != 0 {
+		t.Fatalf("job add exit %d: %s", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(ctx, []string{"job", "run", "digest"}, opts); code != 1 {
+		t.Fatalf("job run exit %d, want timeout failure; stdout=%q, stderr=%q", code, stdout.String(), stderr.String())
+	}
+	cfg, err := resolveJobTestConfig(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := scheduler.Open(cfg.Scheduler.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recs, err := store.ReadRuns(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 1 || recs[0].Status != "timeout" || recs[0].SessionPath != "" {
+		t.Fatalf("run records = %+v, want one digest timeout without an agent session", recs)
+	}
+}
+
 func TestJobRunNoSkills(t *testing.T) {
 	dir := t.TempDir()
 	// A project skill under the CWD must be ignored with --no-skills.

@@ -122,9 +122,7 @@ func (s *Store) Add(job Job) (Job, error) {
 		job.ID = NewID()
 	}
 	job.Enabled = true
-	if job.Timeout <= 0 {
-		job.Timeout = DefaultTimeout
-	}
+	job.Timeout = job.RunTimeout()
 	job.CreatedAt = time.Now()
 	job.RefreshNext(job.CreatedAt)
 	if err := s.Update(func(jobs *[]Job) error {

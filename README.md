@@ -52,7 +52,7 @@ flowchart TB
 
 ### Security model
 
-Tools run as the user. A nil approver inside the agent runner means allow, so every caller that can run tools passes an approver on purpose. The CLI policy lives in `internal/cliapp`.
+Tools run as the user. When an approver is absent, the runner uses `agent.DefaultApprover`. It allows read-only and ordinary requests and denies dangerous or confirmation-required risks, unknown risk labels, and asserted E/M/U consequences. CLI approval modes are implemented in `internal/cliapp`.
 
 | Mode | In a terminal | No terminal | Dangerous `bash` |
 | --- | --- | --- | --- |

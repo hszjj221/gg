@@ -32,7 +32,7 @@ flowchart LR
 | `internal/cliapp` | 只做 CLI 组装（一次性 prompt、按行交互、管理命令）。业务行为委托给 `app.Service`。 |
 | `internal/userprofile` | 用户画像（`~/.gg/USER.md`）：加载、解析、渲染 "who you are" 系统块。 |
 | `internal/memory` | 结构化记忆存储（`~/.gg/memory/`）：精选 `MEMORY.md`、日常日志 `YYYY-MM-DD.md`、`people/` 和 `groups/` 笔记、旧版 `memory.md` 迁移、日常日志裁剪、关键词检索。 |
-| `internal/scheduler` | Cron/单次任务定义、文件锁保护的 JSON 存储（`~/.gg/scheduler/`）、触发循环、无人值守审批策略。daemon 提供 `Executor`；核心除了 approver 类型外绝不 import agent 运行时。 |
+| `internal/scheduler` | Cron/单次任务定义、文件锁保护的 JSON 存储（`~/.gg/scheduler/`）、触发循环和共用触发规则。daemon 提供 `Executor`；runner 审批策略由 `agent` 持有。 |
 | `internal/artifact` | 版本化的 agent 产出物：`~/.gg/artifacts/<id>/` 放 `artifact.json` 加不可变的 `v1.md`、`v2.md`……创建/版本/发布/删除；支持 markdown 和 HTML 类型；owner-only 权限（文件 0600、目录 0700）。版本分配和发布标记用 `artifacts.lock` 上的 flock 串行化。 |
 | `internal/library` | 用户的精选文件集（`~/.gg/library/`）：扁平文件 + `index.json`（`id`、`name`、`source`、`size`、`added_at`）。接受上传（`Add`）和内存内容（`AddBytes`，artifact 发布时用）。修改用 `library.lock` 上的 flock 串行化；`index.json` 是保留名，冲突检测大小写不敏感。 |
 | `internal/filelock` | 跨进程独占文件锁（flock），供 artifact 和 library 存储共用；不支持 flock 的平台显式报错。 |
@@ -84,7 +84,7 @@ CLI `--profile personal` 设置 `Config.Profile`，选择个人身份、默认 `
 1. **存储**：`~/.gg/scheduler/jobs.json`（任务定义，rename 原子写）和 `runs.jsonl`（append-only 运行日志，每行一个 JSON）。所有 `jobs.json` 的读-改-写都用 `jobs.lock` 上的 `flock` 串行化（仅 Linux/macOS），CLI 和 daemon 可以并发改任务。纯读走 `View`，绝不重写文件。状态文件 owner-only（`0600`，目录 `0700`），和会话、记忆持久化一致。
 2. **循环**：daemon 在后台跑 `Scheduler.Run(ctx)`（`ggd --no-scheduler` 关掉）。等下一次触发的等待上限 30s，循环睡觉时 CLI 新增/恢复的任务能及时被捡起。每次 tick 先把到期任务的持久化 `NextRun` 往前推，再派发 goroutine，所以长任务不会让循环在同一次触发上打转；上一轮还没跑完又到触发时间的，记一次 "skipped" 并同样推进 `NextRun`。每个任务还有内存级 guard 防止重叠执行。瞬时的存储错误（包括启动时 reconcile 失败）报到 daemon 的 stderr 并重试，不杀循环。
 3. **执行**：每次触发在一个新会话（`scheduler/<name>-<timestamp>`）里跑一轮 agent，经 `app.Runtime.StartTurnWithApprover`，可审计、可恢复。任务的 `Timeout`（默认 10m）约束这一轮。任务记录创建时的工作区目录；daemon 只触发工作区和自己一致的任务（工作区跟踪之前建的任务，值为空，哪里都触发）。
-4. **审批策略**：`scheduler.UnattendedApprover` 默认拒绝所有走 approval 的工具；建任务时加 `--allow-all` 才放行。危险 shell 命令即使加了 `--allow-all` 也会被拒绝。这里是显式注入——scheduler 绝不依赖 nil approver（runner 会把 nil 当"全放行"）。
+4. **审批策略**：启动端注入 `agent.UnattendedApprover`。只读调用放行，`--allow-all` 放行普通调用。危险和需确认的风险仍被拒绝，声明了 E/M/U 后果的请求在无人值守时需要匹配的 standing grant。
 5. **重启语义**：cron 任务从当前时间重新排（错过的触发不补）；从没跑过、已过期的单次任务在 daemon 启动时补跑一次。daemon 写 `~/.gg/ggd.pid`，没 daemon 活着时 `gg job add` 会警告。
 
 ## Daemon 通道与监管
@@ -198,7 +198,7 @@ Skills（`internal/skills`）是第三层扩展：markdown playbook，从项目 
 
 ## 安全模型
 
-工具以当前用户的权限运行。写操作和其他副作用要过审批。agent runner 里的 nil approver 不再表示放行：它会退回 `agent.DefaultApprover`，没有人能应答时拒绝 `dangerous` 和 `confirm` 风险，普通调用和只读调用仍然执行。CLI 会显式传入 approver；`--approval auto` 不再使用 nil approver。
+工具以当前用户的权限运行。未提供 approver 时，runner 使用 `agent.DefaultApprover`。它放行只读和普通请求，拒绝危险、需要确认或风险标签未知的请求，也拒绝声明了 E/M/U 后果的请求。应用通过现有授权层应用匹配的 standing grant；CLI 的 `--approval auto` 提供显式 approver。
 
 ### 审批模式
 
@@ -213,9 +213,9 @@ CLI 策略在 `internal/cliapp`，覆盖一次性 prompt（`gg -p` 和 `gg <prom
 
 "有终端"指 stdin 和 stderr 都是终端，行内提问实际用得到它们。明显只读的 `bash` 命令在所有模式下都不询问。`edit`、`write` 和其他需要审批的工具都不是只读。写到工作区 agent 目录（`.gg/agent/`）仍像以前一样预先放行。
 
-传输客户端传入 `requireApproval:false` 不会关闭安全策略：没有人类 approver 时，被分类为 `dangerous` 或 `confirm` 的调用仍会被拒绝，和无人值守的定时任务完全一致。
+传输客户端传入 `requireApproval:false` 时使用 runner 的默认审批策略。普通调用跳过交互提示；声明的 E/M/U 后果以及 `dangerous`、`confirm` 仍按现有授权规则处理。
 
-Web 和桌面客户端继续用 daemon 的 `runApprover`：界面上询问，没人回答不会变成放行。这包括只读 `bash` 和模型判定可运行的命令，界面上的 approver 不按 risk 特殊放行。定时任务用 `scheduler.UnattendedApprover`（默认拒绝，`--allow-all` 才放行，危险 `bash` 和风险检查要求确认的命令仍然拒绝）。
+Web 和桌面客户端使用 daemon 的 `runApprover` 等待用户决策。定时任务由启动端传入 `agent.UnattendedApprover` 和任务的普通调用放行选项。
 
 ### 命令分类
 
