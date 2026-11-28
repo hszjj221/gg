@@ -24,3 +24,5 @@
 - 第九批将竞争中的冷会话读取与写入修复分开。回归基线约 10 秒后失败；真实 CLI 子进程持有租约时，HTTP session.open 约 0.8 ms 返回，且 run.active 和后续 session.get 符合预期。全量 make check、内部 race、Windows 交叉编译通过。[ADR-009](decisions.md#adr-009--租约竞争时可观察会话记录)
 
 - 第十批收敛摘要数据源选择与 demo/真实摘要的审批验证。CLI、daemon 和 proactive 的 race 测试通过。保留已发布的数据格式和各入口的输出行为。[ADR-010](decisions.md#adr-010--proactive-持有摘要连接选择与审批验证)
+
+- 第十一批加入 TypeScript 到真实 Go HTTP 的回环契约测试。先复现 `events: null` 和完成结果字段声明的偏差，再修正客户端边界。CI 验证活跃审批、三种终止事件、按游标回放、回放过期和两种传输的错误元数据。[ADR-011](decisions.md#adr-011--用真实-http-服务验证客户端协议)

@@ -57,7 +57,7 @@ jobs:
         working-directory: ui
         run: npm ci
 
-      - name: Test client interactions and Markdown rendering
+      - name: Test client interactions and Go HTTP contract
         working-directory: ui
         run: npm test
 

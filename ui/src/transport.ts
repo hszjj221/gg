@@ -14,6 +14,12 @@ export class RPCError extends Error {
   }
 }
 
+type ErrorPayload = { code?: number; message?: string; data?: { code?: string; retryable?: boolean } };
+
+function decodeRPCError(error: ErrorPayload, fallbackMessage: string): RPCError {
+  return new RPCError(error.message || fallbackMessage, error.data?.code, error.data?.retryable, error.code);
+}
+
 export interface Transport {
   call<T>(method: string, params?: Record<string, unknown>): Promise<T>;
   workspaceLabel(): Promise<string>;
@@ -39,15 +45,10 @@ export class HttpTransport implements Transport {
     if (!response.ok) throw new Error(`Server returned HTTP ${response.status}`);
     const payload = (await response.json()) as {
       result?: T;
-      error?: { code?: number; message?: string; data?: { code?: string; retryable?: boolean } };
+      error?: ErrorPayload;
     };
     if (payload.error) {
-      throw new RPCError(
-        payload.error.message || 'Request failed',
-        payload.error.data?.code,
-        payload.error.data?.retryable,
-        payload.error.code,
-      );
+      throw decodeRPCError(payload.error, 'Request failed');
     }
     return payload.result as T;
   }
@@ -176,8 +177,12 @@ export class API {
     return this.transport.call<{ runId: string }>('run.start', { sessionId, prompt, requireApproval });
   }
 
-  waitRun(runId: string, afterSequence: number) {
-    return this.transport.call<WaitResult>('run.wait', { runId, afterSequence });
+  async waitRun(runId: string, afterSequence: number): Promise<WaitResult> {
+    const result = await this.transport.call<{ events: RunEvent[] | null; done: boolean }>(
+      'run.wait', { runId, afterSequence },
+    );
+    // A completed run with no remaining events serializes a nil Go slice.
+    return { ...result, events: result.events === null ? [] : result.events };
   }
 
   runStatus(runId: string) {
@@ -241,8 +246,7 @@ function parseSSEFrame(frame: string): RunEvent | null {
     throw new RPCError('Server returned an invalid event', 'protocol_error');
   }
   if (eventType === 'error') {
-    const error = payload as { code?: number; message?: string; data?: { code?: string; retryable?: boolean } };
-    throw new RPCError(error.message || 'Event stream failed', error.data?.code, error.data?.retryable, error.code);
+    throw decodeRPCError(payload as ErrorPayload, 'Event stream failed');
   }
   return eventType === 'event' ? (payload as RunEvent) : null;
 }

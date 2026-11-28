@@ -79,7 +79,8 @@ export interface RunEvent {
     | 'run_canceled';
   agent?: AgentEvent;
   approval?: Approval;
-  result?: { content: string; modelName: string };
+  // The legacy turn result uses Go field names on the wire.
+  result?: { Content: string; ModelName: string };
   error?: string;
   errorCode?: string;
   retryable?: boolean;

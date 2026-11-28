@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hszjj221/gg/internal/agent"
 	"github.com/hszjj221/gg/internal/app"
@@ -220,6 +221,11 @@ func TestWriteSSEIncludesEventID(t *testing.T) {
 
 func testHandler(t *testing.T, token string) *Handler {
 	t.Helper()
+	return testHandlerWithProvider(t, token, fakeProvider{}, app.ManagerOptions{})
+}
+
+func testHandlerWithProvider(t *testing.T, token string, provider agent.Provider, manager app.ManagerOptions) *Handler {
+	t.Helper()
 	root := t.TempDir()
 	cwd := filepath.Join(root, "project")
 	if err := os.MkdirAll(cwd, 0o755); err != nil {
@@ -229,17 +235,25 @@ func testHandler(t *testing.T, token string) *Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.Config{CWD: cwd, Selection: "test:model"}
+	cfg := config.Config{CWD: cwd, HomeDir: root, Selection: "test:model"}
 	rt, err := app.NewRuntime(app.RuntimeOptions{
 		Config:            cfg,
-		ProviderFactory:   func(config.Config) agent.Provider { return fakeProvider{} },
+		ProviderFactory:   func(config.Config) agent.Provider { return provider },
 		WorkspaceRegistry: reg,
 		NoSkills:          true,
+		Manager:           manager,
 		Repository:        session.NewFileRepository(filepath.Join(root, "sessions")),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := rt.Close(ctx); err != nil {
+			t.Error(err)
+		}
+	})
 	rpc := jsonrpc.NewHandlerWithContext(context.Background(), rt)
 	return NewHandler(rpc, rt, token)
 }
