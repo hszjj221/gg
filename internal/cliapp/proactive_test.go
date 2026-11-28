@@ -3,6 +3,7 @@ package cliapp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,6 +121,47 @@ func TestProactiveBrakes(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+type denialOutput struct {
+	output   strings.Builder
+	attempts int
+}
+
+func (w *denialOutput) Write(data []byte) (int, error) {
+	if strings.HasPrefix(string(data), "standing_auth_check:") {
+		w.attempts++
+		return 0, errors.New("cannot write approval report")
+	}
+	return w.output.Write(data)
+}
+
+func TestProactiveApprovalReportWriterErrorsFollowHostPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		command  string
+		code     int
+		attempts int
+	}{
+		{"demo", 0, 2},
+		{"digest", 1, 1},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			dir := t.TempDir()
+			var stdout denialOutput
+			var stderr strings.Builder
+			opts := Options{CWD: dir, HomeDir: dir, Stdout: &stdout, Stderr: &stderr, DigestSource: fakeDigestSource{}}
+			code := Run(context.Background(), []string{"--profile", "personal", "proactive", tc.command}, opts)
+			if code != tc.code || stdout.attempts != tc.attempts {
+				t.Fatalf("exit = %d, approval reports = %d, stderr = %q", code, stdout.attempts, &stderr)
+			}
+			if tc.command == "demo" && !strings.Contains(stdout.output.String(), "Brakes held: digests stayed local") {
+				t.Fatal("demo did not complete after a best-effort report failed")
+			}
+			if tc.command == "digest" && !strings.Contains(stderr.String(), "cannot write approval report") {
+				t.Fatalf("digest did not surface write failure: %q", &stderr)
+			}
+		})
 	}
 }
 

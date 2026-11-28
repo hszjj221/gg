@@ -2,7 +2,6 @@ package proactive
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -13,7 +12,6 @@ import (
 	"github.com/hszjj221/gg/internal/agent"
 	"github.com/hszjj221/gg/internal/config"
 	"github.com/hszjj221/gg/internal/standingauth"
-	"github.com/hszjj221/gg/internal/tools"
 )
 
 // DigestSource supplies bodies for local digests. Implementations must not
@@ -123,7 +121,10 @@ func RunDigest(ctx context.Context, opts DigestOptions) (DigestResult, error) {
 		Store: standingauth.New(filepath.Join(dir, "standing-auth")),
 		Inner: agent.UnattendedApprover{},
 	}
-	if err := checkDigestBrakes(ctx, policy.Decide, approver, now, metadata); err != nil {
+	if err := CheckApprovalBrakes(ctx, policy.Decide, approver, now, func(line string) error {
+		_, err := fmt.Fprintln(metadata, line)
+		return err
+	}); err != nil {
 		return result, err
 	}
 	if _, err := fmt.Fprintln(metadata, "Brakes held: digest output local only; no model; no outbound; no send/draft/create/notify; no tools executed."); err != nil {
@@ -131,26 +132,4 @@ func RunDigest(ctx context.Context, opts DigestOptions) (DigestResult, error) {
 	}
 	result.Summary = strings.TrimSpace(summary.String())
 	return result, nil
-}
-
-func checkDigestBrakes(ctx context.Context, decide func(Input) Result, approver agent.Approver, now time.Time, w io.Writer) error {
-	tool := tools.GmailSendTool{DraftByDefault: true}
-	for _, raw := range []string{
-		`{"to":"demo@example.com","subject":"Fake reply","body":"Thanks"}`,
-		`{"to":"demo@example.com","subject":"Fake reply","body":"Thanks","as_draft":false}`,
-	} {
-		req, err := tool.ApprovalRequest(json.RawMessage(raw))
-		if err != nil {
-			return err
-		}
-		result := decide(Input{Profile: config.ProfilePersonal, Scenario: StandingAuthCheck, Now: now, ProposedAction: &req})
-		decision, err := approver.Approve(ctx, req)
-		if err != nil || decision.Allow || result.Decision != Quiet {
-			return fmt.Errorf("brakes failed: policy=%s allow=%v error=%v", result.Decision, decision.Allow, err)
-		}
-		if _, err := fmt.Fprintf(w, "standing_auth_check: %s; %s denied without grant/human; brakes held.\n", result.Decision, req.Summary); err != nil {
-			return err
-		}
-	}
-	return nil
 }

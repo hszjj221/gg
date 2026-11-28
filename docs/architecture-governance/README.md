@@ -14,7 +14,8 @@
 | G02 flock 所有权 | 已完成 | 删除 scheduler 和 daemon 的平台 flock 副本。全量 Go、相关 race、Windows/Linux 交叉构建与独立进程锁竞争通过。scheduler 底层错误文案现在包含共享文件锁上下文。 |
 | G03 私有文件替换 | 已完成 | 七个存储包的十处完整私有快照写入统一迁移。保留格式、权限及原有锁边界。验证旧临时路径冲突、rename 失败清理、调度 claim 恢复、全量 Go、相关 race 与 Windows/Linux 交叉构建。 |
 | G04 UI 连接与列表 | 已完成 | 工作台等待初始会话和活跃 run，只有当前连接、刷新及桌面 bridge 可提交结果。六项回归、独立复审、Node 24 全部 28 个测试、类型检查、Web 和 daemon sidecar 构建通过。 |
-| G06 Proactive 审批检查 | 进行中 | 合并 demo 和 digest 的真实审批元数据检查，移除 app 里的策略转发。 |
+| G06 Proactive 审批检查 | 已完成 | 共用 Gmail 草稿和发送审批样例，删除 app 策略工厂，导入约束限制依赖方向。保留 demo 尽力输出和 digest 写入错误传播。全量 Go、相关 race 及独立复审通过。 |
+| G05 客户端协议契约 | 进行中 | 把握手归入 RPC 客户端，对真实 daemon 验证握手、会话与错误线格式。 |
 
 ## 优化任务池
 
@@ -26,8 +27,8 @@
 | G02 | P1 / 已完成 | `scheduler`、daemon 实例与 `filelock` 各有平台 flock 实现。保留 scheduler 阻塞、实例锁非阻塞、空闲/被占用判定和非 Unix 行为，验证旧进程之间仍协作。 |
 | G03 | P1 / 已完成 | `artifact`、`library`、`connector` 有同构的私有文件替换实现，`workspace` 也执行相同写入协议。按临时文件、写入、关句柄、rename 与失败清理逐项确认并迁移。独立审计 session journal 的追加协议和工具文件写入的元数据保留。 |
 | G04 | P1 / 已完成 | `App.tsx` 管理连接、会话、草稿、事件、审批和视图。先用现有 JSDOM 测试覆盖异步交错，再将需要一致提交的状态收敛到同一所有者。 |
-| G05 | P2 / 待办 | Go 和 TS 各有协议版本、方法名及 DTO。清点 Web/stdio 基线，区分服务端版本、客户端能力和线格式，考虑可由 CI 执行的跨语言契约。 |
-| G06 | P2 / 进行中 | CLI demo 和 digest 复制了 Gmail 草稿/发送的审批检查。让 `proactive` 共用检查，保留交互与无人值守应答策略，移除 `app` 中只转发构造和参数校验的工厂。 |
+| G05 | P2 / 进行中 | Go 和 TS 各有协议版本、方法名及 DTO。清点 Web/stdio 基线，区分服务端版本、客户端能力和线格式，考虑可由 CI 执行的跨语言契约。 |
+| G06 | P2 / 已完成 | CLI demo 和 digest 复制了 Gmail 草稿/发送的审批检查。让 `proactive` 共用检查，保留交互与无人值守应答策略，移除 `app` 中只转发构造和参数校验的工厂。 |
 | G07 | P2 / 待办 | CLI 与 daemon 各选取部分启动资源，管理子命令有不同配置来源。基于 `bootstrap` 与 `config` 现有接口检查显式参数、环境、文件与旧值优先级。 |
 | G08 | P2 / 待办 | scheduler/Telegram 的平台与重试错误、UI 组件状态及样式约定待逐项核实。复用现有存储、日志和组件边界后再判断是否需提取。 |
 

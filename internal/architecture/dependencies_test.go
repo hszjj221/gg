@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-func TestCompositionRootImports(t *testing.T) {
+func TestPackageImportBoundaries(t *testing.T) {
 	const module = "github.com/hszjj221/gg/"
 	// Executables own their composition roots. Shared assembly belongs in
 	// bootstrap, which each composition root can use independently.
@@ -20,6 +20,9 @@ func TestCompositionRootImports(t *testing.T) {
 		module + "internal/cliapp":    {"cmd/gg"},
 		module + "internal/daemon":    {"cmd/ggd"},
 		module + "internal/bootstrap": {"internal/cliapp", "internal/daemon"},
+		// Local digests are invoked by the CLI or scheduler independently of
+		// the shared session runtime.
+		module + "internal/proactive": {"internal/cliapp", "internal/daemon"},
 	}
 
 	forEachProductionFile(t, parser.ImportsOnly, func(path string, fset *token.FileSet, file *ast.File) {

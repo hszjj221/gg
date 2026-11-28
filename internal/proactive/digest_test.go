@@ -3,7 +3,6 @@ package proactive
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -185,7 +184,7 @@ func TestDigestBrakesFailClosed(t *testing.T) {
 				calls++
 				return agent.ApprovalDecision{Allow: calls == tc.allowOn}, tc.err
 			})
-			err := checkDigestBrakes(context.Background(), func(Input) Result { return Result{Decision: tc.policy} }, approver, time.Now(), io.Discard)
+			err := CheckApprovalBrakes(context.Background(), func(Input) Result { return Result{Decision: tc.policy} }, approver, time.Now(), func(string) error { return nil })
 			if err == nil || !strings.Contains(err.Error(), "brakes failed:") {
 				t.Fatalf("brake error = %v", err)
 			}
