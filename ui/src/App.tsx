@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { API, HttpTransport, protocolVersion } from './transport';
 import { useLiveRun } from './useLiveRun';
+import { useSessionDraft } from './useSessionDraft';
 import { ArtifactsPane } from './Artifacts';
 import { Icon, type IconName } from './Icons';
 import { Markdown } from './Markdown';
@@ -18,7 +19,7 @@ export function App() {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [current, setCurrent] = useState<Snapshot | null>(null);
   const [name, setName] = useState('');
-  const [prompt, setPrompt] = useState(() => sessionStorage.getItem('gg.draft.new') || '');
+  const { prompt, setPrompt, editDraft, bindNewDraft } = useSessionDraft(current?.sessionId);
   const [showTree, setShowTree] = useState(false);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState('');
@@ -44,7 +45,6 @@ export function App() {
   const renameRequestsRef = useRef(new Map<string, symbol>());
   const titleEditingRef = useRef(false);
   const titleSessionRef = useRef<string | undefined>(undefined);
-  const draftSessionRef = useRef('new');
   const connectGenerationRef = useRef(0);
 
   const reportError = useCallback((cause: unknown) => setError(errorMessage(cause)), []);
@@ -156,16 +156,6 @@ export function App() {
   }, [current?.sessionId, current?.sessionName]);
 
   useEffect(() => {
-    const sessionId = current?.sessionId || 'new';
-    if (draftSessionRef.current !== sessionId) {
-      draftSessionRef.current = sessionId;
-      setPrompt(sessionStorage.getItem(`gg.draft.${sessionId}`) || '');
-      return;
-    }
-    sessionStorage.setItem(`gg.draft.${sessionId}`, prompt);
-  }, [current?.sessionId, prompt]);
-
-  useEffect(() => {
     const textarea = composerRef.current;
     if (!textarea) return;
     textarea.style.height = 'auto';
@@ -268,13 +258,7 @@ export function App() {
     if (!api || busy || actionLockRef.current) return;
     await action(async () => {
       const snapshot = await api.createSession('', profile);
-      if (!current) {
-        sessionStorage.setItem(
-          `gg.draft.${snapshot.sessionId}`,
-          sessionStorage.getItem('gg.draft.new') ?? prompt,
-        );
-        sessionStorage.removeItem('gg.draft.new');
-      }
+      if (!current) bindNewDraft(snapshot.sessionId);
       setCurrent(snapshot);
       sessionStorage.setItem('gg.sessionId', snapshot.sessionId);
       setView('chat');
@@ -339,10 +323,7 @@ export function App() {
       const update = await api.sessionAction(current.sessionId, actionName, nodeId);
       setCurrent(updateToSnapshot(update, current.modelName));
       sessionStorage.setItem('gg.sessionId', update.sessionId);
-      if (update.draft !== undefined) {
-        sessionStorage.setItem(`gg.draft.${update.sessionId}`, update.draft);
-        setPrompt(update.draft);
-      }
+      if (update.draft !== undefined) editDraft(update.sessionId, update.draft);
       if (update.notice) setNotification(update.notice);
       else if (actionName === 'clone') setNotification('已复制会话，可以从这里继续。');
       if (actionName !== 'tree') await loadSessions(api);
@@ -363,7 +344,7 @@ export function App() {
       if (!snapshot) {
         snapshot = await api.createSession('', profile);
         sessionStorage.setItem('gg.sessionId', snapshot.sessionId);
-        sessionStorage.removeItem('gg.draft.new');
+        bindNewDraft(snapshot.sessionId);
         setCurrent(snapshot);
         await loadSessions(api);
       }
@@ -373,7 +354,7 @@ export function App() {
       stickToBottomRef.current = true;
     } catch (cause) {
       setError(errorMessage(cause));
-      setPrompt((value) => value || text);
+      editDraft(snapshot?.sessionId, (value) => value || text);
       return;
     } finally {
       setStarting(false);
@@ -391,11 +372,12 @@ export function App() {
 
   async function steerRun(followUp: boolean) {
     if (!api || !current || !runID || !busy || !prompt.trim() || steering || approval) return;
-    const text = prompt.trim();
+    const sessionId = current.sessionId;
+    const submittedDraft = prompt;
     setSteering(true);
     try {
-      await api.steer(current.sessionId, text, followUp);
-      setPrompt((value) => (value.trim() === text ? '' : value));
+      await api.steer(sessionId, submittedDraft.trim(), followUp);
+      editDraft(sessionId, (value) => value === submittedDraft ? '' : value);
       setNotification(followUp ? '已加入下一轮任务。' : '已补充到当前任务。');
     } catch (cause) {
       setError(errorMessage(cause));

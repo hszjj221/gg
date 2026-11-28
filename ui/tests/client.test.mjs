@@ -52,6 +52,7 @@ beforeEach(() => {
     failStart: false,
     pendingSteer: null,
     pendingRename: null,
+    pendingCreate: null,
     pendingApproval: null,
     eventStream: null,
     eventRequests: [],
@@ -98,6 +99,7 @@ beforeEach(() => {
       case 'session.get':
         return response(session);
       case 'session.create': {
+        if (fixture.pendingCreate) await fixture.pendingCreate;
         const created = {
           sessionId: `s${fixture.sessions.length + 1}`,
           sessionName: params.name || '新会话',
@@ -405,25 +407,64 @@ test('A failed send restores the prompt and does not display an unsent message',
   assert.equal(document.querySelectorAll('.user-bubble').length, 0);
 });
 
-test('Submitting supplemental instructions preserves text typed while the request is pending', async () => {
+for (const [edit, replacement] of [
+  ['another instruction', 'A second instruction still being drafted'],
+  ['an added newline', 'First instruction\n'],
+]) {
+  test(`A late steer acknowledgement preserves ${edit}`, async () => {
+    await mountApp();
+    await input(document.querySelector('#prompt'), 'Start a task');
+    await click(document.querySelector('[aria-label="发送消息"]'));
+    assert.equal(document.querySelector('.user-bubble').textContent, 'Start a task');
+    assert.ok(document.querySelector('.composer.is-running'));
+    let resolveSteer;
+    fixture.pendingSteer = new Promise((resolve) => { resolveSteer = resolve; });
+    await input(document.querySelector('#prompt'), 'First instruction');
+    await click([...document.querySelectorAll('.run-actions button')].find((button) => button.textContent === '补充要求'));
+    await input(document.querySelector('#prompt'), replacement);
+    await act(async () => resolveSteer());
+    assert.equal(document.querySelector('#prompt').value, replacement);
+    assert.equal(fixture.calls.find((call) => call.method === 'run.steer').params.text, 'First instruction');
+  });
+}
+
+test('A draft typed during automatic session creation follows that session', async () => {
+  fixture.sessions = [];
+  await act(async () => root.render(createElement(App)));
+  let finishCreate;
+  fixture.pendingCreate = new Promise((resolve) => { finishCreate = resolve; });
+
+  await input(document.querySelector('#prompt'), 'Start the first session');
+  await click(document.querySelector('[aria-label="发送消息"]'));
+  await input(document.querySelector('#prompt'), 'Text drafted during startup');
+  await act(async () => finishCreate());
+
+  assert.equal(document.querySelector('#prompt').value, 'Text drafted during startup');
+  assert.equal(sessionStorage.getItem('gg.draft.s1'), 'Text drafted during startup');
+  assert.equal(sessionStorage.getItem('gg.draft.new'), null);
+});
+
+test('A late steer acknowledgement clears only the draft from its originating session', async () => {
   await mountApp();
+  const repeated = 'Same text in each draft';
+  sessionStorage.setItem('gg.draft.s2', repeated);
+
   await input(document.querySelector('#prompt'), 'Start a task');
   await click(document.querySelector('[aria-label="发送消息"]'));
-  assert.equal(document.querySelector('.user-bubble').textContent, 'Start a task');
-  assert.ok(document.querySelector('.composer.is-running'));
-  let resolveSteer;
-  fixture.pendingSteer = new Promise((resolve) => {
-    resolveSteer = resolve;
-  });
-  await input(document.querySelector('#prompt'), 'First instruction');
-  const supplement = [...document.querySelectorAll('.run-actions button')].find(
-    (button) => button.textContent === '补充要求',
-  );
-  await click(supplement);
-  await input(document.querySelector('#prompt'), 'A second instruction still being drafted');
-  await act(async () => resolveSteer());
-  assert.equal(document.querySelector('#prompt').value, 'A second instruction still being drafted');
-  assert.equal(fixture.calls.find((call) => call.method === 'run.steer').params.text, 'First instruction');
+  let finishSteer;
+  fixture.pendingSteer = new Promise((resolve) => { finishSteer = resolve; });
+  await input(document.querySelector('#prompt'), repeated);
+  await click([...document.querySelectorAll('.run-actions button')].find((button) => button.textContent === '补充要求'));
+
+  await publishRunEvent(1, 'run_completed');
+  await click(sessionButton('会话二'));
+  assert.equal(document.querySelector('#prompt').value, repeated);
+  await act(async () => finishSteer());
+
+  assert.equal(document.querySelector('#prompt').value, repeated);
+  assert.equal(sessionStorage.getItem('gg.draft.s2'), repeated);
+  await click(sessionButton('会话一'));
+  assert.equal(document.querySelector('#prompt').value, '');
 });
 
 async function publishRunEvent(sequence, type, fields = {}) {
