@@ -1,6 +1,6 @@
 import type { ArtifactMeta, ArtifactPublishResult, ArtifactView, RunEvent, RunStatus, SessionSummary, SessionUpdate, Snapshot, SystemInfo, WaitResult } from './types';
 
-export const protocolVersion = '1.5';
+const protocolVersion = '1.5';
 
 export class RPCError extends Error {
   constructor(
@@ -136,16 +136,17 @@ export class API {
 
   constructor(readonly transport: Transport) {}
 
-  setCapabilities(capabilities: string[]) {
-    this.capabilities = new Set(capabilities);
+  async negotiate() {
+    const info = await this.transport.call<SystemInfo>('system.info');
+    if (info.protocolVersion.split('.')[0] !== protocolVersion.split('.')[0]) {
+      throw new Error(`协议版本不兼容：客户端 ${protocolVersion}，服务端 ${info.protocolVersion}`);
+    }
+    this.capabilities = new Set(info.capabilities);
+    return info;
   }
 
   supports(capability: string) {
     return this.capabilities.has(capability);
-  }
-
-  systemInfo() {
-    return this.transport.call<SystemInfo>('system.info');
   }
 
   listSessions() {

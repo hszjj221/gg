@@ -54,6 +54,7 @@ beforeEach(() => {
     pendingRename: null,
     pendingOpen: null,
     capabilities: [],
+    protocolVersion: '1.5',
     activeRun: null,
     sessionListResponses: [],
     sessions: ['一', '二'].map((suffix, index) => ({
@@ -80,7 +81,7 @@ beforeEach(() => {
     const session = fixture.sessions.find((item) => item.sessionId === params.sessionId);
     switch (method) {
       case 'system.info':
-        return response({ protocolVersion: '1.5', capabilities: fixture.capabilities });
+        return response({ protocolVersion: fixture.protocolVersion, capabilities: fixture.capabilities });
       case 'session.list':
         if (fixture.sessionListResponses.length) return response(await fixture.sessionListResponses.shift());
         return response(
@@ -245,6 +246,15 @@ test('Web Markdown links retain normal browser navigation', async () => {
     new window.MouseEvent('click', { bubbles: true, cancelable: true }),
   ));
   assert.equal(preventedByMarkdown, false);
+});
+
+test('An incompatible RPC major version leaves the connect form available', async () => {
+  fixture.protocolVersion = '2.0';
+  await act(async () => root.render(createElement(App)));
+
+  assert.match(document.querySelector('[role="alert"]').textContent, /协议版本不兼容/);
+  assert.ok(!document.querySelector('.new-session-button'));
+  assert.equal(document.querySelector('.connect-submit').disabled, false);
 });
 
 test('A superseded connection cannot overwrite the session list', async () => {

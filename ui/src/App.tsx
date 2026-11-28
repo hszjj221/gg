@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { API, HttpTransport, protocolVersion, RPCError } from './transport';
+import { API, HttpTransport, RPCError } from './transport';
 import { ArtifactsPane } from './Artifacts';
 import { Icon, type IconName } from './Icons';
 import { Markdown } from './Markdown';
@@ -102,16 +102,12 @@ export function App() {
       watchGenerationRef.current += 1;
       setError('');
       try {
-        const [items, label, info] = await Promise.all([
+        const [items, label] = await Promise.all([
           client.listSessions(),
           client.transport.workspaceLabel(),
-          client.systemInfo(),
+          client.negotiate(),
         ]);
         if (connectGenerationRef.current !== generation) return;
-        if (info.protocolVersion.split('.')[0] !== protocolVersion.split('.')[0]) {
-          throw new Error(`协议版本不兼容：客户端 ${protocolVersion}，服务端 ${info.protocolVersion}`);
-        }
-        client.setCapabilities(info.capabilities);
         const savedSessionID = sessionStorage.getItem('gg.sessionId');
         const selected = items.find((item) => item.id === savedSessionID) || items[0];
         const snapshot = selected ? await client.openSession(selected.id) : null;

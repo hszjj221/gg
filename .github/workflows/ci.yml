@@ -76,6 +76,10 @@ jobs:
         working-directory: ui
         run: npm run build:daemon
 
+      - name: Test Web and daemon RPC contract
+        working-directory: ui
+        run: npm run test:contract
+
       - name: Audit dependencies
         working-directory: ui
         run: npm audit --audit-level=high

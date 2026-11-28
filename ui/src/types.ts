@@ -79,7 +79,7 @@ export interface RunEvent {
     | 'run_canceled';
   agent?: AgentEvent;
   approval?: Approval;
-  result?: { content: string; modelName: string };
+  result?: { Content: string; ModelName: string };
   error?: string;
   errorCode?: string;
   retryable?: boolean;
