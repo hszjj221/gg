@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/hszjj221/gg/internal/agent"
 	"github.com/hszjj221/gg/internal/config"
@@ -140,6 +142,78 @@ func TestWorkspaceInvalidatesSessionAfterExternalWriteConflict(t *testing.T) {
 	}
 	if reloaded.SessionName != "external" {
 		t.Fatalf("stale service was not reopened: %+v", reloaded)
+	}
+}
+
+func TestStaleRenameDoesNotEvictReopenedSession(t *testing.T) {
+	rt, _ := runtimeForTest(t)
+	t.Cleanup(func() { _ = rt.Close(context.Background()) })
+	st, err := rt.getState(rt.DefaultWorkspace().ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.manager.options.MaxOpenSessions = 1
+	created, err := rt.CreateSession("initial")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale, ok := st.manager.Get(created.SessionID)
+	if !ok {
+		t.Fatal("new session missing from cache")
+	}
+	external, err := rt.repository.OpenForCWD(st.ws.Root, created.SessionID, session.OpenByID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := external.Store.AppendName("external rename"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Block the rename after its cache lookup while another request replaces the entry.
+	lookedUp := make(chan struct{})
+	notifyLookup := sync.OnceFunc(func() { close(lookedUp) })
+	st.manager.options.Clock = func() time.Time {
+		notifyLookup()
+		return time.Now()
+	}
+	stale.mu.Lock()
+	unlock := sync.OnceFunc(stale.mu.Unlock)
+	defer unlock()
+	failure := make(chan error, 1)
+	go func() {
+		_, err := rt.RenameSession(created.SessionID, "stale rename")
+		failure <- err
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	select {
+	case <-lookedUp:
+	case <-ctx.Done():
+		t.Fatal("rename did not look up the cached session")
+	}
+	if _, err := rt.CreateSession("evicts the stale instance"); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := rt.OpenSession(created.SessionID)
+	if err != nil || reopened.SessionName != "external rename" {
+		t.Fatalf("reopened session = %+v, error = %v", reopened, err)
+	}
+	fresh, ok := st.manager.Get(created.SessionID)
+	if !ok || fresh == stale {
+		t.Fatal("session was not reopened as a new service")
+	}
+	unlock()
+	select {
+	case err := <-failure:
+		var appErr *AppError
+		if !errors.As(err, &appErr) || appErr.Code != ErrorSessionConflict || !appErr.Retryable {
+			t.Fatalf("unexpected rename error: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("rename did not return")
+	}
+	if current, ok := st.manager.Get(created.SessionID); !ok || current != fresh {
+		t.Fatal("the stale write evicted the reopened service")
 	}
 }
 

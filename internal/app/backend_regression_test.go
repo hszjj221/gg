@@ -54,7 +54,10 @@ func TestConcurrentOpenPreservesActiveConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st.manager.Remove(snap.SessionID)
+	registered, ok := st.manager.Get(snap.SessionID)
+	if !ok || !st.manager.retireIdleSession(snap.SessionID, registered) {
+		t.Fatal("could not retire the seeded session")
+	}
 	repo := &reviewBlockingRepository{Repository: rt.repository, firstLoaded: make(chan struct{}), secondLoaded: make(chan struct{}), releaseSecond: make(chan struct{})}
 	rt.repository = repo
 	provider := reviewBlockingProvider{started: make(chan struct{})}
@@ -145,6 +148,40 @@ func TestManagerCloseCancelsRunsAndRejectsAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLockedCloneDoesNotRetireActiveService(t *testing.T) {
+	rt, _ := runtimeForTest(t)
+	t.Cleanup(func() { _ = rt.Close(context.Background()) })
+	provider := reviewBlockingProvider{started: make(chan struct{})}
+	rt.providerFactory = func(config.Config) agent.Provider { return provider }
+	created, err := rt.CreateSession("active")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, service := rt.cachedSession(created.SessionID)
+	if service == nil {
+		t.Fatal("new session missing from cache")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err = rt.StartTurn(ctx, created.SessionID, "block while owning the lease", false); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-provider.started:
+	case <-ctx.Done():
+		t.Fatal("turn did not start")
+	}
+	_, err = rt.SessionAction(created.SessionID, SessionActionClone, "")
+	var appErr *AppError
+	if !errors.Is(err, session.ErrLocked) || !errors.As(err, &appErr) || appErr.Code != ErrorSessionConflict || !appErr.Retryable {
+		t.Fatalf("locked clone returned %v", err)
+	}
+	if current, ok := st.manager.Get(created.SessionID); !ok || current != service || service.closed.Load() {
+		t.Fatal("clone retired the active conversation")
+	}
+}
+
 func TestManagerRunDeadlineAndSharedAdmission(t *testing.T) {
 	limiter := newRunLimiter(1)
 	opts := ManagerOptions{RunTimeout: 50 * time.Millisecond, limiter: limiter}

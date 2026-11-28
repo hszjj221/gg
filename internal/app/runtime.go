@@ -305,10 +305,10 @@ func (m *Manager) startTurn(parent context.Context, sessionID, prompt string, ap
 			delete(m.active, sessionID)
 		}
 		var evicted []*Service
-		if errors.Is(err, session.ErrConflict) && m.sessions[sessionID] == service {
-			delete(m.sessions, sessionID)
-			delete(m.sessionAccess, sessionID)
-			evicted = append(evicted, service)
+		if errors.Is(err, session.ErrConflict) {
+			if retired := m.detachIdleSessionLocked(sessionID, service); retired != nil {
+				evicted = append(evicted, retired)
+			}
 		}
 		run.complete(result, err, completed)
 		m.pruneRunsLocked(completed)
@@ -377,20 +377,33 @@ func (m *Manager) Steer(sessionID, text string, followUp bool) error {
 	return nil
 }
 
-func (m *Manager) Remove(sessionID string) bool {
-	m.mu.Lock()
-	if m.active[sessionID] != "" {
-		m.mu.Unlock()
-		return false
+func (m *Manager) sessionWriteError(sessionID string, service *Service, err error) error {
+	if errors.Is(err, session.ErrConflict) || errors.Is(err, session.ErrLocked) {
+		m.retireIdleSession(sessionID, service)
+		return wrapError(ErrorSessionConflict, true, err, "session %q changed in another process; reopen and retry", sessionID)
 	}
-	service, ok := m.sessions[sessionID]
-	delete(m.sessions, sessionID)
-	delete(m.sessionAccess, sessionID)
+	return err
+}
+
+func (m *Manager) retireIdleSession(sessionID string, expected *Service) bool {
+	m.mu.Lock()
+	service := m.detachIdleSessionLocked(sessionID, expected)
 	m.mu.Unlock()
 	if service != nil {
 		_ = service.Close()
 	}
-	return ok
+	return service != nil
+}
+
+// detachIdleSessionLocked transfers ownership of the exact cached instance to
+// the caller for cleanup outside mu. The same ID may have been reopened.
+func (m *Manager) detachIdleSessionLocked(sessionID string, expected *Service) *Service {
+	if expected == nil || m.sessions[sessionID] != expected || m.active[sessionID] != "" {
+		return nil
+	}
+	delete(m.sessions, sessionID)
+	delete(m.sessionAccess, sessionID)
+	return expected
 }
 
 // Close stops admission, cancels all turns, then releases resources after
@@ -466,10 +479,7 @@ func (m *Manager) pruneSessionsLocked(protected string) []*Service {
 		if candidate == "" {
 			return evicted
 		}
-		service := m.sessions[candidate]
-		delete(m.sessions, candidate)
-		delete(m.sessionAccess, candidate)
-		evicted = append(evicted, service)
+		evicted = append(evicted, m.detachIdleSessionLocked(candidate, m.sessions[candidate]))
 	}
 	return evicted
 }

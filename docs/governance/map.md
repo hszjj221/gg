@@ -37,7 +37,7 @@ flowchart LR
 
 | 概念 | 权威所有者 | 状态与写入边界 |
 | --- | --- | --- |
-| 应用执行、会话分支与运行 | `app.Service`、`app.Runtime/Manager` | 会话历史由 conversation 持有。Manager 管活动轮次及容量。Run 持有结果、审批和有限事件回放。 |
+| 应用执行、会话分支与运行 | `app.Service`、`app.Runtime/Manager` | 会话历史由 conversation 持有。Manager 管活动轮次、容量与会话缓存，仅淘汰实际匹配的空闲实例。Run 持有结果、审批和有限事件回放。 |
 | 模型请求和工具循环 | `agent.Runner`、`provider/openai.Client`、`contextmgr` | Runner 持有一次执行的工具调度和 transcript。Provider 持有 SSE 解码、重试和模型 wire 格式。应用层持有摘要的写入时机。 |
 | 会话持久化和身份 | `session.Store`、`FileRepository` | JSONL v3 记录、分支 head、旧版本迁移、会话 ID、尾部恢复及跨进程写租约。其他进程持有租约时，未缓存的会话通过同一 codec 投影视图。 |
 | 工作区 | `workspace.Registry` | 本地注册表和绑定的稳定 ID。CLI 与 daemon 使用注册事务的快照，应用 runtime 持有按工作区分配的服务缓存。 |

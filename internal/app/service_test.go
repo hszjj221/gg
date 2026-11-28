@@ -22,7 +22,7 @@ func TestServiceOwnsBrowserPool(t *testing.T) {
 		t.Fatalf("Close on unused pool: %v", err)
 	}
 	// Close must be idempotent: Manager may retire a Service through several
-	// paths (eviction, Remove, conflict) and must never fail on the second.
+	// paths (eviction, conflict) and must never fail on the second.
 	if err := service.Close(); err != nil {
 		t.Fatalf("second Close: %v", err)
 	}
@@ -43,20 +43,23 @@ func TestDefaultToolsReusesServicePool(t *testing.T) {
 	}
 }
 
-// TestManagerRemoveRetiresService verifies Remove drops the session; the
+// TestManagerRetireIdleSession verifies retirement drops the session; the
 // retired Service's Close (releasing Chromium) must remain safe to call.
-func TestManagerRemoveRetiresService(t *testing.T) {
+func TestManagerRetireIdleSession(t *testing.T) {
 	manager := NewManager()
 	sessionID := addRuntimeService(t, manager, &runtimeProvider{})
 	service, ok := manager.Get(sessionID)
 	if !ok {
 		t.Fatal("service should be registered")
 	}
-	if !manager.Remove(sessionID) {
-		t.Fatal("Remove should succeed with no active run")
+	if !manager.retireIdleSession(sessionID, service) {
+		t.Fatal("retirement should succeed with no active run")
 	}
 	if _, ok := manager.Get(sessionID); ok {
 		t.Fatal("removed session should no longer resolve")
+	}
+	if !service.closed.Load() {
+		t.Fatal("retirement did not close the service")
 	}
 	if err := service.Close(); err != nil {
 		t.Fatalf("Close on retired service: %v", err)
@@ -81,6 +84,9 @@ func TestManagerEvictionDropsOldestSession(t *testing.T) {
 	}
 	if _, ok := manager.Get(secondID); !ok {
 		t.Fatal("second service should be registered")
+	}
+	if !first.closed.Load() {
+		t.Fatal("eviction did not close the old service")
 	}
 	// The evicted Service was closed by the Manager; closing again is safe.
 	if err := first.Close(); err != nil {

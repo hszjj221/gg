@@ -382,7 +382,7 @@ func (w *Runtime) RenameSession(sessionID, name string) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	if err := service.RenameSession(name); err != nil {
-		return Snapshot{}, w.sessionError(st, sessionID, err)
+		return Snapshot{}, st.manager.sessionWriteError(sessionID, service, err)
 	}
 	return service.Snapshot(), nil
 }
@@ -395,11 +395,11 @@ func (w *Runtime) SessionAction(sessionID string, action SessionAction, entryID 
 	switch action {
 	case SessionActionTree:
 		update, err := service.Checkout(entryID)
-		return update, w.sessionError(st, sessionID, err)
+		return update, st.manager.sessionWriteError(sessionID, service, err)
 	case SessionActionFork:
 		child, update, err := service.Fork(entryID)
 		if err != nil {
-			return SessionUpdate{}, w.sessionError(st, sessionID, err)
+			return SessionUpdate{}, st.manager.sessionWriteError(sessionID, service, err)
 		}
 		if _, err := st.manager.Add(child); err != nil {
 			return SessionUpdate{}, err
@@ -408,7 +408,7 @@ func (w *Runtime) SessionAction(sessionID string, action SessionAction, entryID 
 	case SessionActionClone:
 		child, update, err := service.Clone()
 		if err != nil {
-			return SessionUpdate{}, w.sessionError(st, sessionID, err)
+			return SessionUpdate{}, st.manager.sessionWriteError(sessionID, service, err)
 		}
 		if _, err := st.manager.Add(child); err != nil {
 			return SessionUpdate{}, err
@@ -673,17 +673,6 @@ func (w *Runtime) addLoaded(store *session.Store, loaded session.Loaded, profile
 		return nil, nil, err
 	}
 	return st, service, nil
-}
-
-func (w *Runtime) sessionError(st *workspaceState, sessionID string, err error) error {
-	if err == nil {
-		return nil
-	}
-	if errors.Is(err, session.ErrConflict) || errors.Is(err, session.ErrLocked) {
-		st.manager.Remove(sessionID)
-		return wrapError(ErrorSessionConflict, true, err, "session %q changed in another process; reopen and retry", sessionID)
-	}
-	return err
 }
 
 // Close cancels all workspaces concurrently before waiting for resource cleanup.
