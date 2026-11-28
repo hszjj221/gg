@@ -52,6 +52,11 @@ beforeEach(() => {
     failStart: false,
     pendingSteer: null,
     pendingRename: null,
+    pendingApproval: null,
+    eventStream: null,
+    eventRequests: [],
+    capabilities: [],
+    runStatus: null,
     sessions: ['一', '二'].map((suffix, index) => ({
       sessionId: `s${index + 1}`,
       sessionName: `会话${suffix}`,
@@ -62,8 +67,10 @@ beforeEach(() => {
   };
   globalThis.fetch = async (url, options = {}) => {
     if (String(url).startsWith('/events?')) {
+      fixture.eventRequests.push(String(url));
       const stream = new ReadableStream({
         start(controller) {
+          fixture.eventStream = controller;
           const abort = () => controller.error(new DOMException('Aborted', 'AbortError'));
           if (options.signal.aborted) abort();
           else options.signal.addEventListener('abort', abort, { once: true });
@@ -76,7 +83,7 @@ beforeEach(() => {
     const session = fixture.sessions.find((item) => item.sessionId === params.sessionId);
     switch (method) {
       case 'system.info':
-        return response({ protocolVersion: '1.5', capabilities: [] });
+        return response({ protocolVersion: '1.5', capabilities: fixture.capabilities });
       case 'session.list':
         return response(
           fixture.sessions.map((item) => ({
@@ -115,6 +122,13 @@ beforeEach(() => {
             }),
           );
         return response({ runId: 'run1' });
+      case 'run.active':
+        return response(null);
+      case 'run.get':
+        return response(fixture.runStatus);
+      case 'run.approve':
+        if (fixture.pendingApproval) await fixture.pendingApproval;
+        return response({ ok: true });
       case 'run.steer':
         if (fixture.pendingSteer) await fixture.pendingSteer;
         return response({ ok: true });
@@ -410,4 +424,58 @@ test('Submitting supplemental instructions preserves text typed while the reques
   await act(async () => resolveSteer());
   assert.equal(document.querySelector('#prompt').value, 'A second instruction still being drafted');
   assert.equal(fixture.calls.find((call) => call.method === 'run.steer').params.text, 'First instruction');
+});
+
+async function publishRunEvent(sequence, type, fields = {}) {
+  const event = { id: String(sequence), sessionId: 's1', runId: 'run1', sequence, type, ...fields };
+  await act(async () => fixture.eventStream.enqueue(
+    new TextEncoder().encode('event: event\ndata: ' + JSON.stringify(event) + '\n\n'),
+  ));
+}
+
+test('A previous approval RPC completing cannot clear a newer SSE approval', async () => {
+  await mountApp();
+  await input(document.querySelector('#prompt'), 'Run two tools');
+  await click(document.querySelector('[aria-label="发送消息"]'));
+  const first = { id: 'a1', request: { toolName: 'first tool', summary: 'First approval' } };
+  const next = { id: 'a2', request: { toolName: 'second tool', summary: 'Second approval' } };
+  await publishRunEvent(1, 'approval_requested', { approval: first });
+  let finishApproval;
+  fixture.pendingApproval = new Promise((resolve) => { finishApproval = resolve; });
+  const approvalButton = () => document.querySelector('.approval-actions .primary');
+  await click(approvalButton());
+  assert.equal(fixture.calls.find((call) => call.method === 'run.approve').params.approvalId, first.id);
+  await publishRunEvent(2, 'approval_resolved', { approval: first });
+  await publishRunEvent(3, 'approval_requested', { approval: next });
+  assert.match(document.querySelector('.approval-card').textContent, /Second approval/);
+  await act(async () => finishApproval());
+  assert.match(document.querySelector('.approval-card')?.textContent || '', /Second approval/);
+  assert.equal(approvalButton().disabled, false);
+});
+
+test('An expired run stream restores the session and resumes at the retained event boundary', async () => {
+  fixture.capabilities = ['run.reattach'];
+  await mountApp();
+  const user = { role: 'user', content: 'Watch the run' };
+  await input(document.querySelector('#prompt'), user.content);
+  await click(document.querySelector('[aria-label="发送消息"]'));
+  fixture.sessions[0].messages = [user, { role: 'assistant', content: 'Persisted partial reply' }];
+  const pending = { id: 'pending', request: { toolName: 'resumed tool', summary: 'Retained approval' } };
+  fixture.runStatus = {
+    id: 'run1', sessionId: 's1', done: false, firstSequence: 6, lastSequence: 8,
+    pendingApprovals: [pending],
+  };
+  const error = { code: -32005, message: 'events expired', data: { code: 'event_history_expired' } };
+  await act(async () => fixture.eventStream.enqueue(
+    new TextEncoder().encode('event: error\ndata: ' + JSON.stringify(error) + '\n\n'),
+  ));
+  assert.deepEqual(fixture.eventRequests, ['/events?runId=run1&after=0', '/events?runId=run1&after=5']);
+  assert.match(document.body.textContent, /Persisted partial reply/);
+  assert.match(document.querySelector('.approval-card').textContent, /Retained approval/);
+
+  fixture.sessions[0].messages = [user, { role: 'assistant', content: 'Persisted final reply' }];
+  await publishRunEvent(9, 'run_completed');
+  assert.match(document.body.textContent, /Persisted final reply/);
+  assert.equal(document.querySelector('.composer.is-running'), null);
+  assert.equal(document.querySelector('.approval-card'), null);
 });

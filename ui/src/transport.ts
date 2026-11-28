@@ -251,7 +251,7 @@ function isTerminalEvent(event: RunEvent) {
   return event.type === 'run_completed' || event.type === 'run_failed' || event.type === 'run_canceled';
 }
 
-function isAbortError(cause: unknown) {
+export function isAbortError(cause: unknown) {
   return cause instanceof Error && cause.name === 'AbortError';
 }
 

@@ -45,7 +45,7 @@ flowchart LR
 | 文档产物与文件库 | `artifact`、`library`、`app.PublishArtifact` | 各自维护元数据。应用发布流程负责版本检查及失败补偿。 |
 | 连接器、媒体和外部交互 | `connector`、`connector/google`、`mcp`、`browser`、`media`、`telegram` | OAuth token 及刷新归连接器；每会话 MCP、Chromium 和媒体客户端由工具资源所有者管理；Telegram 持有轮询偏移与会话映射。 |
 | 客户端协议 | `transport/jsonrpc`、`httpapi`、`stdio` | Go 定义协议方法、DTO 和错误。TS 维护消费端类型及 RPC/SSE 传输。 |
-| 客户端交互与布局 | `ui/src/App.tsx`、`transport.ts`、`Artifacts.tsx`、`Markdown.tsx`、`styles.css` | 会话镜像、输入草稿、连接和实时流状态在 React，浏览器 storage 保存本地偏好。Electron 主进程持有本地 daemon 生命周期和 IPC。 |
+| 客户端交互与布局 | `ui/src/App.tsx`、`transport.ts`、`Artifacts.tsx`、`Markdown.tsx`、`styles.css` | App 持有会话镜像、输入草稿和连接，useLiveRun 管理当前的实时流与审批。浏览器 storage 保存本地偏好。Electron 主进程持有本地 daemon 生命周期和 IPC。 |
 | 日志、构建与文档 | `runlog`、`Makefile`、GitHub Actions、各自的 npm scripts | 结构化运行日志走 slog。UI 与文档站独立构建，文档站同步明确列出的双语源文件。 |
 
 ## 技术方案及兼容边界

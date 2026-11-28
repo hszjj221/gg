@@ -1,16 +1,10 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { API, HttpTransport, protocolVersion, RPCError } from './transport';
+import { API, HttpTransport, protocolVersion } from './transport';
+import { useLiveRun } from './useLiveRun';
 import { ArtifactsPane } from './Artifacts';
 import { Icon, type IconName } from './Icons';
 import { Markdown } from './Markdown';
-import type { Approval, RunEvent, RunStatus, SessionSummary, SessionUpdate, Snapshot, TreeItem } from './types';
-
-interface ToolLog {
-  id: string;
-  name: string;
-  text: string;
-  status: 'running' | 'done' | 'error';
-}
+import type { SessionSummary, SessionUpdate, Snapshot, TreeItem } from './types';
 
 export function App() {
   const desktop = Boolean(window.ggDesktop);
@@ -25,17 +19,12 @@ export function App() {
   const [current, setCurrent] = useState<Snapshot | null>(null);
   const [name, setName] = useState('');
   const [prompt, setPrompt] = useState(() => sessionStorage.getItem('gg.draft.new') || '');
-  const [runID, setRunID] = useState('');
-  const [streamText, setStreamText] = useState('');
-  const [toolLogs, setToolLogs] = useState<ToolLog[]>([]);
-  const [approval, setApproval] = useState<Approval | null>(null);
   const [showTree, setShowTree] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [error, setError] = useState('');
   const [view, setView] = useState<'chat' | 'artifacts'>('chat');
   const [connecting, setConnecting] = useState(false);
   const [actionPending, setActionPending] = useState(false);
-  const [approving, setApproving] = useState(false);
   const [steering, setSteering] = useState(false);
   const [notification, setNotification] = useState('');
   const [search, setSearch] = useState('');
@@ -56,10 +45,14 @@ export function App() {
   const titleEditingRef = useRef(false);
   const titleSessionRef = useRef<string | undefined>(undefined);
   const draftSessionRef = useRef('new');
-  const watchAbortRef = useRef<AbortController | null>(null);
-  const watchGenerationRef = useRef(0);
   const connectGenerationRef = useRef(0);
 
+  const reportError = useCallback((cause: unknown) => setError(errorMessage(cause)), []);
+  const {
+    runID, streamText, toolLogs, approval, approving,
+    attach: attachRun, reset: resetRun, approve: decideApproval, cancel: cancelRun,
+  } = useLiveRun({ onSnapshot: setCurrent, onSessions: setSessions, onError: reportError, onNotice: setNotification });
+  const busy = starting || Boolean(runID);
   const connected = api !== null;
   const activePath = useMemo(
     () => new Set((current?.treeItems ?? []).filter((item) => item.active).map((item) => item.id)),
@@ -91,8 +84,7 @@ export function App() {
     async (client: API) => {
       const generation = ++connectGenerationRef.current;
       setConnecting(true);
-      watchAbortRef.current?.abort();
-      watchGenerationRef.current += 1;
+      resetRun();
       setError('');
       try {
         const [items, label, info] = await Promise.all([
@@ -115,7 +107,7 @@ export function App() {
           setCurrent(snapshot);
           sessionStorage.setItem('gg.sessionId', snapshot.sessionId);
           const active = client.supports('run.reattach') ? await client.activeRun(snapshot.sessionId) : null;
-          if (active && connectGenerationRef.current === generation) void attachRun(client, snapshot.sessionId, active);
+          if (active && connectGenerationRef.current === generation) void attachRun(client, active);
         } else {
           setCurrent(null);
         }
@@ -128,7 +120,7 @@ export function App() {
         if (connectGenerationRef.current === generation) setConnecting(false);
       }
     },
-    [loadSessions],
+    [attachRun, loadSessions, resetRun],
   );
 
   useEffect(() => {
@@ -150,8 +142,6 @@ export function App() {
 
   useEffect(
     () => () => {
-      watchAbortRef.current?.abort();
-      watchGenerationRef.current += 1;
       connectGenerationRef.current += 1;
     },
     [],
@@ -291,8 +281,6 @@ export function App() {
       setSearch('');
       setMobileSidebar(false);
       setShowTree(false);
-      setStreamText('');
-      setToolLogs([]);
       requestAnimationFrame(() => composerRef.current?.focus());
       await loadSessions(api);
     });
@@ -307,11 +295,8 @@ export function App() {
       const snapshot = await api.openSession(sessionId);
       setCurrent(snapshot);
       sessionStorage.setItem('gg.sessionId', snapshot.sessionId);
-      setStreamText('');
-      setToolLogs([]);
-      setApproval(null);
       const active = api.supports('run.reattach') ? await api.activeRun(snapshot.sessionId) : null;
-      if (active) void attachRun(api, snapshot.sessionId, active);
+      if (active) void attachRun(api, active);
     });
   }
 
@@ -371,11 +356,8 @@ export function App() {
     let snapshot = current;
     const text = prompt.trim();
     setPrompt('');
-    setBusy(true);
+    setStarting(true);
     setError('');
-    setStreamText('');
-    setToolLogs([]);
-    setApproval(null);
     let started: { runId: string };
     try {
       if (!snapshot) {
@@ -392,10 +374,11 @@ export function App() {
     } catch (cause) {
       setError(errorMessage(cause));
       setPrompt((value) => value || text);
-      setBusy(false);
       return;
+    } finally {
+      setStarting(false);
     }
-    await attachRun(api, snapshot.sessionId, {
+    await attachRun(api, {
       id: started.runId,
       sessionId: snapshot.sessionId,
       done: false,
@@ -404,132 +387,6 @@ export function App() {
       lastSequence: 0,
       pendingApprovals: [],
     });
-  }
-
-  async function attachRun(client: API, sessionID: string, initialStatus: RunStatus) {
-    watchAbortRef.current?.abort();
-    const controller = new AbortController();
-    watchAbortRef.current = controller;
-    const generation = ++watchGenerationRef.current;
-    let status = initialStatus;
-    let after = 0;
-    setBusy(true);
-    setRunID(status.id);
-    setStreamText('');
-    setToolLogs([]);
-    setApproval(status.pendingApprovals[0] || null);
-
-    try {
-      while (!controller.signal.aborted) {
-        try {
-          after = await client.watchRun(
-            status.id,
-            after,
-            (eventItem) => {
-              if (watchGenerationRef.current === generation) handleRunEvent(eventItem);
-            },
-            controller.signal,
-          );
-          break;
-        } catch (cause) {
-          if (controller.signal.aborted || isAbortError(cause)) return;
-          if (!(cause instanceof RPCError) || cause.code !== 'event_history_expired') throw cause;
-          if (!client.supports('run.reattach')) {
-            setCurrent(await client.getSession(sessionID));
-            setError('部分实时事件已过期，已恢复最新会话内容。');
-            break;
-          }
-          const [snapshot, latest] = await Promise.all([client.getSession(sessionID), client.runStatus(status.id)]);
-          if (watchGenerationRef.current !== generation) return;
-          setCurrent(snapshot);
-          setStreamText('');
-          setToolLogs([]);
-          setApproval(latest.pendingApprovals[0] || null);
-          setError('部分实时事件已过期，已从最新会话状态恢复。');
-          status = latest;
-          if (latest.done) break;
-          after = Math.max(0, latest.firstSequence - 1);
-        }
-      }
-    } catch (cause) {
-      if (!controller.signal.aborted && watchGenerationRef.current === generation) setError(errorMessage(cause));
-    } finally {
-      if (watchGenerationRef.current !== generation) return;
-      try {
-        setCurrent(await client.getSession(sessionID));
-        await loadSessions(client);
-      } catch (cause) {
-        setError(errorMessage(cause));
-      }
-      if (watchGenerationRef.current === generation) {
-        setBusy(false);
-        setRunID('');
-        setApproval(null);
-        setStreamText('');
-        setToolLogs([]);
-        watchAbortRef.current = null;
-      }
-    }
-  }
-
-  function handleRunEvent(event: RunEvent) {
-    if (event.type === 'agent_event' && event.agent) {
-      const agentEvent = event.agent;
-      if (agentEvent.type === 'text_delta') setStreamText((value) => value + (agentEvent.text || ''));
-      if (agentEvent.type === 'user_message') setNotification('补充要求已交给 gg。');
-      if (agentEvent.type === 'tool_call_start') {
-        setToolLogs((logs) => [
-          ...logs,
-          {
-            id: agentEvent.toolCallId || event.id,
-            name: agentEvent.toolName || 'tool',
-            text: agentEvent.summary || '',
-            status: 'running',
-          },
-        ]);
-      }
-      if (agentEvent.type === 'tool_call_finish') {
-        setToolLogs((logs) =>
-          logs.map((log) =>
-            log.id === agentEvent.toolCallId
-              ? {
-                  ...log,
-                  text: agentEvent.details || agentEvent.summary || log.text,
-                  status: agentEvent.isError ? 'error' : 'done',
-                }
-              : log,
-          ),
-        );
-      }
-    }
-    if (event.type === 'approval_requested' && event.approval) setApproval(event.approval);
-    if (event.type === 'approval_resolved' && event.approval) {
-      setApproval((value) => (value?.id === event.approval?.id ? null : value));
-    }
-    if (event.type === 'run_failed') setError(event.error || '任务未能完成，请重试。');
-    if (event.type === 'run_canceled') setNotification('任务已停止，已生成的内容会保留。');
-  }
-
-  async function decideApproval(allow: boolean) {
-    if (!api || !runID || !approval || approving) return;
-    setApproving(true);
-    try {
-      await api.approve(runID, approval.id, allow);
-      setApproval(null);
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      setApproving(false);
-    }
-  }
-
-  async function cancelRun() {
-    if (!api || !runID) return;
-    try {
-      await api.cancelRun(runID);
-    } catch (cause) {
-      setError(errorMessage(cause));
-    }
   }
 
   async function steerRun(followUp: boolean) {
@@ -1366,8 +1223,4 @@ function errorMessage(cause: unknown) {
   if (message === 'Failed to fetch' || message === 'Load failed') return '无法连接服务，请检查服务地址和网络后重试。';
   if (message.includes('HTTP 401')) return '访问令牌无效，请检查后重新连接。';
   return message;
-}
-
-function isAbortError(cause: unknown) {
-  return cause instanceof Error && cause.name === 'AbortError';
 }
