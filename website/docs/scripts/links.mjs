@@ -1,4 +1,8 @@
+import { existsSync } from "node:fs";
+import { docs } from "../pages.mjs";
+
 const GITHUB_BLOB = "https://github.com/hszjj221/gg/blob/main/";
+const publishedDocs = new Set(docs.map(({ name }) => name));
 
 // Rewrite relative links so pages generated from the repo still resolve.
 // Chinese docs are the site root. English docs live under /en/.
@@ -21,10 +25,15 @@ export function rewriteHref(raw) {
   if (href === "README.zh-CN.md") return `/${hash}`;
   if (href === "README.md") return `/en/${hash}`;
 
-  let match = href.match(/^(?:docs\/)?([A-Za-z0-9-]+)\.zh-CN\.md$/);
-  if (match) return `/${match[1]}${hash}`;
-  match = href.match(/^(?:docs\/)?([A-Za-z0-9-]+)\.md$/);
-  if (match) return `/en/${match[1]}${hash}`;
+  const markdown = href.match(/^(?:docs\/)?([A-Za-z0-9-]+)(\.zh-CN)?\.md$/);
+  if (markdown) {
+    const [, name, chinese] = markdown;
+    const repoPath = `docs/${name}${chinese || ""}.md`;
+    if (!publishedDocs.has(name) && existsSync(new URL(`../../../${repoPath}`, import.meta.url))) {
+      return `${GITHUB_BLOB}${repoPath}${hash}`;
+    }
+    return `${chinese ? "/" : "/en/"}${name}${hash}`;
+  }
   return original;
 }
 

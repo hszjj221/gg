@@ -28,7 +28,7 @@ export function syncContent({ clean = false } = {}) {
     }
     const body = rewriteMarkdown(fs.readFileSync(source, "utf8"));
     if (
-      /\]\([^)]*\.zh-CN\.md/.test(body) ||
+      /\]\((?![a-z][a-z0-9+.-]*:|\/\/)[^)]*\.zh-CN\.md/i.test(body) ||
       /\]\((?:\.\.\/)*docs\//.test(body) ||
       /\]\(\.\.\//.test(body) ||
       /<a id=/.test(body)

@@ -35,6 +35,18 @@ test("rewrites README and docs links onto the locale paths", () => {
   );
 });
 
+test("links to repository documents that are outside the published page list", () => {
+  assert.equal(
+    rewriteHref("personal-agent.md#p4-scope-and-stop-condition"),
+    "https://github.com/hszjj221/gg/blob/main/docs/personal-agent.md#p4-scope-and-stop-condition",
+  );
+  assert.equal(
+    rewriteHref("docs/core-plugin.zh-CN.md"),
+    "https://github.com/hszjj221/gg/blob/main/docs/core-plugin.zh-CN.md",
+  );
+  assert.equal(rewriteHref("no-such-doc.md"), "/en/no-such-doc");
+});
+
 test("folds explicit anchors onto the following heading", () => {
   const input = ["<a id=\"web-and-electron\"></a>", "", "## Web 与 Electron", ""].join("\n");
   assert.match(rewriteMarkdown(input), /^## Web 与 Electron \{#web-and-electron\}$/m);

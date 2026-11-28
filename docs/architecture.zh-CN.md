@@ -85,7 +85,7 @@ CLI `--profile personal` 设置 `Config.Profile`，选择个人身份、默认 `
 1. **存储**：`~/.gg/scheduler/jobs.json`（任务定义，rename 原子写）和 `runs.jsonl`（append-only 运行日志，每行一个 JSON）。所有 `jobs.json` 的读-改-写都用 `jobs.lock` 上的 `flock` 串行化（仅 Linux/macOS），CLI 和 daemon 可以并发改任务。纯读走 `View`，绝不重写文件。状态文件 owner-only（`0600`，目录 `0700`），和会话、记忆持久化一致。
 2. **循环**：daemon 在后台跑 `Scheduler.Run(ctx)`（`ggd --no-scheduler` 关掉）。等下一次触发的等待上限 30s，循环睡觉时 CLI 新增/恢复的任务能及时被捡起。每次 tick 先把到期任务的持久化 `NextRun` 往前推，再派发 goroutine，所以长任务不会让循环在同一次触发上打转；上一轮还没跑完又到触发时间的，记一次 "skipped" 并同样推进 `NextRun`。每个任务还有内存级 guard 防止重叠执行。瞬时的存储错误（包括启动时 reconcile 失败）报到 daemon 的 stderr 并重试，不杀循环。
 3. **执行**：每次触发在一个新会话（`scheduler/<name>-<timestamp>`）里跑一轮 agent，经 `app.Runtime.StartTurnWithApprover`，可审计、可恢复。任务的 `Timeout`（默认 10m）约束这一轮。任务记录创建时的工作区目录；daemon 只触发工作区和自己一致的任务（工作区跟踪之前建的任务，值为空，哪里都触发）。
-4. **审批策略**：`scheduler.UnattendedApprover` 默认拒绝所有走 approval 的工具；建任务时加 `--allow-all` 才放行。危险 shell 命令即使加了 `--allow-all` 也会被拒绝。这里是显式注入——scheduler 绝不依赖 nil approver（runner 会把 nil 当"全放行"）。
+4. **审批策略。** 定时任务显式使用 `scheduler.UnattendedApprover`。 `--allow-all` 仅允许普通审批动作。Dangerous 和 confirm 风险仍须人工确认，明确 E/M/U 继续遵守共享的人工确认或常驻授权策略。
 5. **重启语义**：cron 任务从当前时间重新排（错过的触发不补）；从没跑过、已过期的单次任务在 daemon 启动时补跑一次。daemon 写 `~/.gg/ggd.pid`，没 daemon 活着时 `gg job add` 会警告。
 
 ## Daemon 通道与监管
@@ -199,7 +199,7 @@ Skills（`internal/skills`）是第三层扩展：markdown playbook，从项目 
 
 ## 安全模型
 
-工具以当前用户的权限运行。写操作和其他副作用要过审批。agent runner 里的 nil approver 不再表示放行：它会退回 `agent.DefaultApprover`，没有人能应答时拒绝 `dangerous` 和 `confirm` 风险，普通调用和只读调用仍然执行。CLI 会显式传入 approver；`--approval auto` 不再使用 nil approver。
+工具以当前用户的权限运行。写操作和其他副作用要过审批。未传入审批器时，agent runner 使用 `agent.DefaultApprover`。它允许普通和只读调用，拒绝明确 E/M/U、dangerous、confirm 风险或未知风险。CLI 的每种模式都提供自己的审批器。
 
 ### 审批模式
 
@@ -262,7 +262,7 @@ Web 和桌面客户端继续用 daemon 的 `runApprover`：界面上询问，没
 
 每个 PR 都要带着绿色 CI 来、保持可 review：
 
-- **CI**：6 个 check（ubuntu-latest 和 macos-latest 的 Go、Web、Electron）必须过；`go vet ./...` 在 CI 跑，必须干净。
+- **CI。** Ubuntu 与 macOS 使用 `make check` 检查 Go。Web/Electron 与文档站分别构建和验证。
 - **Race**：`internal/...` 全部跑 `go test -race`（CI 在 Linux 跑）。
 - **格式**：`gofmt -l` 干净。push 前本地跑 `make check`——它跑格式、vet 和全量测试。
 - **新包**：接口先行、核心路径单测、类型化错误、导出符号写 doc 注释。
