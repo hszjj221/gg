@@ -144,15 +144,12 @@ func Run(ctx context.Context, argv []string, options Options) int {
 	// P2 workspace: the process working directory is auto-registered as the
 	// "default" workspace on first run after upgrade, and the runtime
 	// partitions sessions, skills, and provider health per workspace.
-	if _, _, err := workspace.EnsureDefaultWorkspace(cfg.HomeDir, cfg.CWD); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	reg, err := workspace.Load(cfg.HomeDir)
+	registration, err := workspace.EnsureDefaultWorkspace(cfg.HomeDir, cfg.CWD)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	cfg.CWD = registration.Workspace.Root
 	providerFactory := bootstrap.ProviderFactory(options.ProviderFactory)
 	logger := runlog.NewLogger(stderr)
 	personal, notice, err := app.SetupPersonal(cfg)
@@ -166,7 +163,7 @@ func Run(ctx context.Context, argv []string, options Options) int {
 	rt, err := app.NewRuntime(app.RuntimeOptions{
 		Config:            cfg,
 		ProviderFactory:   providerFactory,
-		WorkspaceRegistry: reg,
+		WorkspaceRegistry: registration.Registry,
 		NoSkills:          noSkills,
 		Repository:        bootstrap.Repository(cfg),
 		Profile:           personal.Profile,

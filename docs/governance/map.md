@@ -40,7 +40,7 @@ flowchart LR
 | 应用执行、会话分支与运行 | `app.Service`、`app.Runtime/Manager` | 会话历史由 conversation 持有。Manager 管活动轮次及容量。Run 持有结果、审批和有限事件回放。 |
 | 模型请求和工具循环 | `agent.Runner`、`provider/openai.Client`、`contextmgr` | Runner 持有一次执行的工具调度和 transcript。Provider 持有 SSE 解码、重试和模型 wire 格式。应用层持有摘要的写入时机。 |
 | 会话持久化和身份 | `session.Store`、`FileRepository` | JSONL v3 记录、分支 head、旧版本迁移、会话 ID、尾部恢复及跨进程写租约。其他进程持有租约时，未缓存的会话通过同一 codec 投影视图。 |
-| 工作区 | `workspace.Registry` | 本地注册表和绑定的稳定 ID；应用 runtime 持有按工作区分配的服务缓存。 |
+| 工作区 | `workspace.Registry` | 本地注册表和绑定的稳定 ID。CLI 与 daemon 使用注册事务的快照，应用 runtime 持有按工作区分配的服务缓存。 |
 | 配置与 Profile | `config.Resolve`、`config.ParseProfile` | 文件、环境变量和启动参数在入口解析。应用 registry 负责 profile 能力选择，prompt 负责系统指令。P4e 创建会话的覆盖项按已发布行为只存内存。 |
 | 权限与身份 | `agent` 审批 pipeline、`standingauth`、各入口 approver | 工具描述风险及后果，核心执行门禁。standing grant 的存储、匹配和审计在 standingauth。HTTP Bearer 和 Electron IPC 是独立的客户端访问边界。 |
 | 定时与主动行为 | `scheduler`、`proactive` | scheduler 持有任务定义、工作区绑定规则、调度时间和运行记录。proactive 持有本地摘要决策和数据读取。手动和 daemon 的 agent firing 仍有各自的宿主编排。 |

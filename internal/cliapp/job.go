@@ -36,7 +36,7 @@ const jobUsage = `usage:
 // runJobCommand implements `gg job ...`: manage background scheduled jobs.
 // Jobs only fire while the ggd daemon is alive; the CLI itself never runs the
 // scheduling loop.
-func runJobCommand(ctx context.Context, cfg config.Config, options Options, jobArgs []string, stdout, stderr io.Writer) int {
+func runJobCommand(ctx context.Context, cfg config.Config, options Options, registration workspace.Registration, jobArgs []string, stdout, stderr io.Writer) int {
 	if len(jobArgs) == 0 {
 		fmt.Fprintln(stdout, jobUsage)
 		return 2
@@ -48,7 +48,7 @@ func runJobCommand(ctx context.Context, cfg config.Config, options Options, jobA
 	}
 	switch jobArgs[0] {
 	case "add":
-		return runJobAdd(cfg, store, jobArgs[1:], stdout, stderr)
+		return runJobAdd(cfg, registration.Workspace, store, jobArgs[1:], stdout, stderr)
 	case "list":
 		return runJobList(store, jobArgs[1:], stdout, stderr)
 	case "show":
@@ -60,14 +60,14 @@ func runJobCommand(ctx context.Context, cfg config.Config, options Options, jobA
 	case "log":
 		return runJobLog(store, jobArgs[1:], stdout, stderr)
 	case "run":
-		return runJobRun(ctx, cfg, options, store, jobArgs[1:], stdout, stderr)
+		return runJobRun(ctx, cfg, options, registration, store, jobArgs[1:], stdout, stderr)
 	default:
 		fmt.Fprintln(stderr, jobUsage)
 		return 2
 	}
 }
 
-func runJobAdd(cfg config.Config, store *scheduler.Store, args []string, stdout, stderr io.Writer) int {
+func runJobAdd(cfg config.Config, ws workspace.Workspace, store *scheduler.Store, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("gg job add", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var cronExpr, atSpec, inSpec, name, profile, timezone, timeoutSpec string
@@ -106,6 +106,7 @@ func runJobAdd(cfg config.Config, store *scheduler.Store, args []string, stdout,
 		Prompt:          prompt,
 		Timezone:        timezone,
 		Workspace:       cfg.CWD,
+		WorkspaceID:     ws.ID,
 		AllowOrdinary:   allowOrdinary,
 		ProactiveDigest: proactiveDigest,
 	}
@@ -116,15 +117,6 @@ func runJobAdd(cfg config.Config, store *scheduler.Store, args []string, stdout,
 			return 2
 		}
 		job.Profile = parsed
-	}
-	// Bind the job to the workspace whose root is the current directory so
-	// the daemon runs it inside the right workspace. When the registry
-	// cannot be read the ID stays empty and the daemon falls back to the
-	// default workspace.
-	if reg, err := workspace.Load(cfg.HomeDir); err == nil {
-		if ws, ok := reg.FindByRoot(cfg.CWD); ok {
-			job.WorkspaceID = ws.ID
-		}
 	}
 	set := 0
 	if cronExpr != "" {
@@ -352,7 +344,7 @@ func runJobLog(store *scheduler.Store, args []string, stdout, stderr io.Writer) 
 // runJobRun fires a job immediately as a local digest or an agent turn in
 // this process. It does not go through the daemon's scheduler and does not
 // change the job's schedule; the firing is recorded in the run log.
-func runJobRun(ctx context.Context, cfg config.Config, options Options, store *scheduler.Store, args []string, stdout, stderr io.Writer) int {
+func runJobRun(ctx context.Context, cfg config.Config, options Options, registration workspace.Registration, store *scheduler.Store, args []string, stdout, stderr io.Writer) int {
 	if len(args) != 1 {
 		fmt.Fprintln(stderr, "usage: gg job run <id|name>")
 		return 2
@@ -400,16 +392,7 @@ func runJobRun(ctx context.Context, cfg config.Config, options Options, store *s
 			return 1
 		}
 	}
-	reg, err := workspace.Load(cfg.HomeDir)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	fallback, found := reg.FindByRoot(cfg.CWD)
-	if !found {
-		fallback.Root = cfg.CWD
-	}
-	ws, err := job.ResolveWorkspace(reg, fallback)
+	ws, err := job.ResolveWorkspace(registration.Registry, registration.Workspace)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -434,19 +417,13 @@ func runJobRun(ctx context.Context, cfg config.Config, options Options, store *s
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	if ws.ID != "" {
-		if err := sessionStore.SetWorkspaceID(ws.ID); err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
+	if err := sessionStore.SetWorkspaceID(ws.ID); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
 	}
 	if err := sessionStore.AppendName(fmt.Sprintf("scheduler/%s-manual-%s", job.Name, time.Now().Format("20060102-150405"))); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
-	}
-	memoryStore := memory.StoreAPI(personal.Store)
-	if ws.ID != "" {
-		memoryStore = memory.NewOverlay(memory.OverlayDir(ws.Root), personal.Store)
 	}
 	providerFactory := bootstrap.ProviderFactory(options.ProviderFactory)
 	executor, err := app.NewSessionService(app.Options{
@@ -454,7 +431,7 @@ func runJobRun(ctx context.Context, cfg config.Config, options Options, store *s
 		ProviderFactory: providerFactory,
 		Skills:          skillSet,
 		Profile:         personal.Profile,
-		MemoryStore:     memoryStore,
+		MemoryStore:     memory.NewOverlay(memory.OverlayDir(ws.Root), personal.Store),
 		Log:             options.Log,
 	}, sessionStore, sessionStore.State(), cfg.Selection)
 	if err != nil {

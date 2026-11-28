@@ -1918,6 +1918,60 @@ func TestModelCommandListsSelectionsWithoutCallingProviderOrWritingMessages(t *t
 	}
 }
 
+func TestResumeRelativePathUsesCallerCWDSpelling(t *testing.T) {
+	root := t.TempDir()
+	aliasParent := filepath.Join(root, "alias")
+	project := filepath.Join(root, "real", "project")
+	for _, dir := range []string{aliasParent, project} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alias := filepath.Join(aliasParent, "project")
+	if err := os.Symlink(project, alias); err != nil {
+		t.Skipf("cannot create CWD alias: %v", err)
+	}
+	intended := filepath.Join(aliasParent, "journal.jsonl")
+	unrelated := filepath.Join(filepath.Dir(project), "journal.jsonl")
+	for _, path := range []string{intended, unrelated} {
+		store, err := session.NewStore(path, project)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.AppendMessage(agent.Message{Role: agent.RoleUser, Content: "existing conversation"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var stdout, stderr strings.Builder
+	code := Run(t.Context(), []string{"--no-skills", "resume", "../journal.jsonl", "continue here"}, Options{
+		CWD:     alias,
+		HomeDir: filepath.Join(root, "home"),
+		Stdout:  &stdout,
+		Stderr:  &stderr,
+		ProviderFactory: func(config.Config) agent.Provider {
+			return &appFakeProvider{}
+		},
+	})
+	if code != 0 {
+		t.Fatalf("resume exit %d: %s", code, stderr.String())
+	}
+	for _, tc := range []struct {
+		path string
+		want int
+	}{
+		{intended, 3},
+		{unrelated, 1},
+	} {
+		loaded, err := session.Load(tc.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(loaded.Messages) != tc.want {
+			t.Fatalf("%s has %d messages, want %d", tc.path, len(loaded.Messages), tc.want)
+		}
+	}
+}
+
 func TestResumeRestoresLastModelSelection(t *testing.T) {
 	dir := t.TempDir()
 	home := filepath.Join(dir, "home")
@@ -2065,6 +2119,13 @@ func TestRunMemorySearchCommand(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(memDir, "MEMORY.md"), []byte("- prefers concise reviews\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	workspaceDir := filepath.Join(dir, ".gg", "memory")
+	if err := os.MkdirAll(workspaceDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspaceDir, "MEMORY.md"), []byte("- prefers concise tests\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	var stdout, stderr strings.Builder
 	code := Run(context.Background(), []string{"memory", "search", "concise"}, Options{
 		CWD:     dir,
@@ -2075,7 +2136,10 @@ func TestRunMemorySearchCommand(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("expected exit 0, got %d: %s", code, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "MEMORY.md:1:") || !strings.Contains(stdout.String(), "concise") {
+	out := stdout.String()
+	if !strings.Contains(out, "[workspace]") || !strings.Contains(out, "prefers concise tests") ||
+		!strings.Contains(out, "[global]") || !strings.Contains(out, "prefers concise reviews") ||
+		!strings.Contains(out, "MEMORY.md:1:") {
 		t.Fatalf("unexpected search output: %q", stdout.String())
 	}
 }

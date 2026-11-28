@@ -94,7 +94,8 @@ func Run(ctx context.Context, argv []string, options Options) int {
 	// "default" workspace on first run after upgrade. Today the runtime
 	// still serves this single root exactly like before; later phases bind
 	// sessions to workspaces.
-	if _, _, err := workspace.EnsureDefaultWorkspace(cfg.HomeDir, cfg.CWD); err != nil {
+	registration, err := workspace.EnsureDefaultWorkspace(cfg.HomeDir, cfg.CWD)
+	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
@@ -112,14 +113,14 @@ func Run(ctx context.Context, argv []string, options Options) int {
 		return runInit(cfg, stdout, stderr)
 	}
 	if parsed.Command == cli.CommandMemory {
-		return runMemoryCommand(cfg, parsed.MemoryArgs, stdout, stderr)
+		return runMemoryCommand(cfg, registration.Workspace, parsed.MemoryArgs, stdout, stderr)
 	}
 	if parsed.Command == cli.CommandStandingAuth {
 		return runStandingAuthCommand(cfg, parsed.StandingAuthArgs, stdout, stderr)
 	}
 	if parsed.Command == cli.CommandJob {
 		options.NoSkills = parsed.NoSkills
-		return runJobCommand(ctx, cfg, options, parsed.JobArgs, stdout, stderr)
+		return runJobCommand(ctx, cfg, options, registration, parsed.JobArgs, stdout, stderr)
 	}
 	if parsed.Command == cli.CommandArtifact {
 		return runArtifactCommand(cfg, parsed.ArtifactArgs, stdout, stderr)
@@ -189,7 +190,7 @@ func Run(ctx context.Context, argv []string, options Options) int {
 		ProviderFactory: providerFactory,
 		Skills:          skillSet,
 		Profile:         personal.Profile,
-		MemoryStore:     workspaceMemoryStore(cfg, personal.Store),
+		MemoryStore:     memory.NewOverlay(memory.OverlayDir(registration.Workspace.Root), personal.Store),
 		Log:             options.Log,
 	}, sessionStore, loaded, parsed.Model)
 	if err != nil {
@@ -368,28 +369,9 @@ func runInit(cfg config.Config, stdout io.Writer, stderr io.Writer) int {
 	return 0
 }
 
-// workspaceMemoryStore returns the memory store for a CLI invocation in
-// cfg.CWD: the workspace overlay when the CWD belongs to a registered
-// workspace, otherwise the global store. The startup path already
-// auto-registers the CWD (EnsureDefaultWorkspace), so the lookup normally
-// hits. Without this, the agent tools' workspace layer (and memory_add's
-// default target=workspace) would silently operate on global memory,
-// leaking project-specific facts across workspaces.
-func workspaceMemoryStore(cfg config.Config, global *memory.Store) memory.StoreAPI {
-	reg, err := workspace.Load(cfg.HomeDir)
-	if err != nil {
-		return global
-	}
-	ws, ok := reg.FindByRoot(cfg.CWD)
-	if !ok {
-		return global
-	}
-	return memory.NewOverlay(memory.OverlayDir(ws.Root), global)
-}
-
 // runMemoryCommand implements `gg memory search <query>` and
 // `gg memory show [daily]`.
-func runMemoryCommand(cfg config.Config, memArgs []string, stdout io.Writer, stderr io.Writer) int {
+func runMemoryCommand(cfg config.Config, ws workspace.Workspace, memArgs []string, stdout io.Writer, stderr io.Writer) int {
 	if !cfg.Memory.Enabled {
 		fmt.Fprintln(stderr, "memory is disabled")
 		return 1
@@ -399,7 +381,7 @@ func runMemoryCommand(cfg config.Config, memArgs []string, stdout io.Writer, std
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	store := workspaceMemoryStore(cfg, personal.Store)
+	store := memory.NewOverlay(memory.OverlayDir(ws.Root), personal.Store)
 	if len(memArgs) == 0 {
 		fmt.Fprintln(stderr, "usage: gg memory <search <query>|show [daily]>")
 		return 2

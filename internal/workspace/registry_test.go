@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 )
 
 func tempHome(t *testing.T) string {
@@ -333,23 +335,31 @@ func TestEnsureDefaultWorkspaceEndToEnd(t *testing.T) {
 	home := tempHome(t)
 	root := t.TempDir()
 
-	w, added, err := EnsureDefaultWorkspace(home, root)
+	first, err := EnsureDefaultWorkspace(home, root)
 	if err != nil {
 		t.Fatalf("EnsureDefaultWorkspace: %v", err)
 	}
-	if !added || w.Name != DefaultName {
-		t.Fatalf("= %+v, added=%v; want new default", w, added)
+	if first.Workspace.Name != DefaultName {
+		t.Fatalf("workspace = %+v, want new default", first.Workspace)
 	}
-	w2, added2, err := EnsureDefaultWorkspace(home, root)
+	path := RegistryPath(home)
+	fixtureTime := time.Unix(123456789, 0)
+	if err := os.Chtimes(path, fixtureTime, fixtureTime); err != nil {
+		t.Fatal(err)
+	}
+	second, err := EnsureDefaultWorkspace(home, root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if added2 || w2.ID != w.ID {
-		t.Fatalf("second call = %+v, added=%v; want idempotent", w2, added2)
+	if second.Workspace != first.Workspace {
+		t.Fatalf("second call = %+v, want %+v", second.Workspace, first.Workspace)
 	}
-	// Registry file exists on disk with 0600.
-	if info, err := os.Stat(RegistryPath(home)); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("stat registry: %v, perm %o", err, info.Mode().Perm())
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().Equal(fixtureTime) || info.Mode().Perm() != 0o600 {
+		t.Fatalf("unchanged registry was rewritten or changed permissions: mtime %s, mode %o", info.ModTime(), info.Mode().Perm())
 	}
 }
 
@@ -369,23 +379,19 @@ func TestEnsureDefaultWorkspaceAcceptsRelativeRoot(t *testing.T) {
 	if err := os.Chdir(root); err != nil {
 		t.Fatal(err)
 	}
-	w, added, err := EnsureDefaultWorkspace(home, ".")
+	first, err := EnsureDefaultWorkspace(home, ".")
 	if err != nil {
 		t.Fatalf("EnsureDefaultWorkspace(home, %q): %v", ".", err)
 	}
-	if !added {
-		t.Fatal("added = false, want true for a fresh registry")
+	if !filepath.IsAbs(first.Workspace.Root) {
+		t.Fatalf("registered root = %q, want absolute", first.Workspace.Root)
 	}
-	if !filepath.IsAbs(w.Root) {
-		t.Fatalf("registered root = %q, want absolute", w.Root)
-	}
-	// Second call with the absolute root must find the same workspace.
-	w2, added2, err := EnsureDefaultWorkspace(home, w.Root)
+	second, err := EnsureDefaultWorkspace(home, first.Workspace.Root)
 	if err != nil {
 		t.Fatalf("second EnsureDefaultWorkspace: %v", err)
 	}
-	if added2 || w2.ID != w.ID {
-		t.Fatalf("second call = (added=%v, id=%q), want (false, %q)", added2, w2.ID, w.ID)
+	if second.Workspace.ID != first.Workspace.ID {
+		t.Fatalf("second call id = %q, want %q", second.Workspace.ID, first.Workspace.ID)
 	}
 }
 
@@ -417,25 +423,77 @@ func TestSameRootViaSymlink(t *testing.T) {
 
 func TestEnsureDefaultWorkspaceConcurrent(t *testing.T) {
 	home := tempHome(t)
-	root := t.TempDir()
-	const n = 8
-	errs := make(chan error, n)
+	roots := []string{t.TempDir(), t.TempDir(), t.TempDir()}
+	const n = 9
+	type result struct {
+		root string
+		reg  Registration
+		err  error
+	}
+	results := make(chan result, n)
 	for i := 0; i < n; i++ {
+		root := roots[i%len(roots)]
 		go func() {
-			_, _, err := EnsureDefaultWorkspace(home, root)
-			errs <- err
+			reg, err := EnsureDefaultWorkspace(home, root)
+			results <- result{root: root, reg: reg, err: err}
 		}()
 	}
+	ids := make(map[string]string)
 	for i := 0; i < n; i++ {
-		if err := <-errs; err != nil {
-			t.Fatalf("concurrent EnsureDefaultWorkspace: %v", err)
+		created := <-results
+		if created.err != nil {
+			t.Errorf("concurrent EnsureDefaultWorkspace: %v", created.err)
+			continue
 		}
+		w, ok := created.reg.Registry.FindByRoot(created.root)
+		if !ok || w.ID != created.reg.Workspace.ID {
+			t.Errorf("registration for %q = %+v, found %+v", created.root, created.reg.Workspace, w)
+		}
+		if previous := ids[created.root]; previous != "" && previous != w.ID {
+			t.Errorf("two IDs for %q: %q and %q", created.root, previous, w.ID)
+		}
+		ids[created.root] = w.ID
 	}
 	r, err := Load(home)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := len(r.List()); got != 1 {
-		t.Fatalf("registry has %d workspaces after concurrent ensure, want 1", got)
+	if got := len(r.List()); got != len(roots) {
+		t.Fatalf("registry has %d workspaces after concurrent ensure, want %d", got, len(roots))
+	}
+	for _, root := range roots {
+		w, ok := r.FindByRoot(root)
+		if !ok || w.ID != ids[root] {
+			t.Errorf("persisted workspace for %q = %+v, want %q", root, w, ids[root])
+		}
+	}
+}
+
+func TestEnsureDefaultWorkspaceReturnsPersistedSnapshot(t *testing.T) {
+	home := tempHome(t)
+	firstRoot, secondRoot := t.TempDir(), t.TempDir()
+	first, err := EnsureDefaultWorkspace(home, firstRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := EnsureDefaultWorkspace(home, secondRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Registry.List()) != 1 || len(second.Registry.List()) != 2 {
+		t.Fatalf("registration snapshots: first %v, second %v", first.Registry.List(), second.Registry.List())
+	}
+	for _, current := range []Workspace{first.Workspace, second.Workspace} {
+		got, ok := second.Registry.FindByID(current.ID)
+		if !ok || got != current {
+			t.Fatalf("committed registry lookup for %q: %+v, %v", current.ID, got, ok)
+		}
+	}
+	persisted, err := Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := persisted.List(); !slices.Equal(got, second.Registry.List()) {
+		t.Fatalf("persisted registry = %v, snapshot = %v", got, second.Registry.List())
 	}
 }

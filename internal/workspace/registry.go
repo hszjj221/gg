@@ -216,8 +216,15 @@ func deriveWorkspaceName(r *Registry, root string) string {
 	}
 }
 
+// Registration is the result of registering the process working directory.
+type Registration struct {
+	Registry  *Registry
+	Workspace Workspace
+}
+
 // EnsureDefaultWorkspace loads the registry for homeDir, ensures root is
 // registered (see EnsureDefault), and saves only when something was added.
+// It returns the registry snapshot from that transaction.
 // It is the startup hook shared by the daemon and the CLI: after an upgrade,
 // the first run registers the process working directory as "default" (or a
 // derived name when "default" is taken) with zero user action.
@@ -228,34 +235,34 @@ func deriveWorkspaceName(r *Registry, root string) string {
 // across processes with an exclusive lock: the daemon's single-instance
 // pidfile lock is acquired after this hook, and single-shot CLI processes
 // can otherwise race each other into lost registrations.
-func EnsureDefaultWorkspace(homeDir, root string) (Workspace, bool, error) {
+func EnsureDefaultWorkspace(homeDir, root string) (Registration, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
-		return Workspace{}, false, fmt.Errorf("resolve workspace root: %w", err)
+		return Registration{}, fmt.Errorf("resolve workspace root: %w", err)
 	}
 	ggDir := filepath.Join(homeDir, ".gg")
 	if err := os.MkdirAll(ggDir, 0o700); err != nil {
-		return Workspace{}, false, fmt.Errorf("create gg home directory: %w", err)
+		return Registration{}, fmt.Errorf("create gg home directory: %w", err)
 	}
 	unlock, err := filelock.Lock(filepath.Join(ggDir, "workspaces.lock"))
 	if err != nil {
-		return Workspace{}, false, fmt.Errorf("lock workspace registry: %w", err)
+		return Registration{}, fmt.Errorf("lock workspace registry: %w", err)
 	}
 	defer unlock()
 	r, err := Load(homeDir)
 	if err != nil {
-		return Workspace{}, false, err
+		return Registration{}, err
 	}
 	w, added, err := r.EnsureDefault(abs)
 	if err != nil {
-		return Workspace{}, false, err
+		return Registration{}, err
 	}
 	if added {
 		if err := r.Save(); err != nil {
-			return Workspace{}, false, err
+			return Registration{}, err
 		}
 	}
-	return w, added, nil
+	return Registration{Registry: r, Workspace: w}, nil
 }
 
 // ResolveForSession maps a session to its workspace:

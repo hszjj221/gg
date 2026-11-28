@@ -759,14 +759,15 @@ func TestManualJobRunUsesWorkspaceBinding(t *testing.T) {
 			}
 			var stdout, stderr strings.Builder
 			opts := jobTestOptions(caller, &stdout, &stderr)
-			callerWorkspace, _, err := workspace.EnsureDefaultWorkspace(opts.HomeDir, caller)
+			callerRegistration, err := workspace.EnsureDefaultWorkspace(opts.HomeDir, caller)
 			if err != nil {
 				t.Fatal(err)
 			}
-			projectWorkspace, _, err := workspace.EnsureDefaultWorkspace(opts.HomeDir, project)
+			projectRegistration, err := workspace.EnsureDefaultWorkspace(opts.HomeDir, project)
 			if err != nil {
 				t.Fatal(err)
 			}
+			callerWorkspace, projectWorkspace := callerRegistration.Workspace, projectRegistration.Workspace
 			cfg, err := resolveJobTestConfig(opts)
 			if err != nil {
 				t.Fatal(err)
