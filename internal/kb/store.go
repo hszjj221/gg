@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/hszjj221/gg/internal/atomicfile"
 )
 
 // Index is the on-disk knowledge base: chunk texts plus their vectors.
@@ -71,11 +73,7 @@ func (ix *Index) Save(kbDir string) error {
 	if err != nil {
 		return fmt.Errorf("kb: marshal index: %w", err)
 	}
-	tmp := filepath.Join(dir, "index.json.tmp")
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return fmt.Errorf("kb: write index: %w", err)
-	}
-	if err := os.Rename(tmp, IndexPath(kbDir, ix.Name)); err != nil {
+	if err := atomicfile.WritePrivate(IndexPath(kbDir, ix.Name), raw); err != nil {
 		return fmt.Errorf("kb: publish index: %w", err)
 	}
 	return nil

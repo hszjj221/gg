@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/hszjj221/gg/internal/atomicfile"
 	"github.com/hszjj221/gg/internal/filelock"
 )
 
@@ -161,12 +162,8 @@ func (s *Store) saveJobs(jobs []Job) error {
 	if err != nil {
 		return fmt.Errorf("encode jobs: %w", err)
 	}
-	tmp := s.jobsPath() + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o600); err != nil {
-		return fmt.Errorf("write jobs tmp: %w", err)
-	}
-	if err := os.Rename(tmp, s.jobsPath()); err != nil {
-		return fmt.Errorf("commit jobs: %w", err)
+	if err := atomicfile.WritePrivate(s.jobsPath(), append(data, '\n')); err != nil {
+		return fmt.Errorf("write jobs: %w", err)
 	}
 	return nil
 }
@@ -241,27 +238,8 @@ func (s *Store) UpdateRun(id string, fn func(*RunRecord)) error {
 			buf = append(buf, line...)
 			buf = append(buf, '\n')
 		}
-		tmp, err := os.CreateTemp(s.dir, "runs-*.tmp")
-		if err != nil {
-			return fmt.Errorf("create temp runs log: %w", err)
-		}
-		tmpName := tmp.Name()
-		if _, err := tmp.Write(buf); err != nil {
-			tmp.Close()
-			os.Remove(tmpName)
-			return fmt.Errorf("write temp runs log: %w", err)
-		}
-		if err := tmp.Close(); err != nil {
-			os.Remove(tmpName)
-			return fmt.Errorf("close temp runs log: %w", err)
-		}
-		if err := os.Chmod(tmpName, 0o600); err != nil {
-			os.Remove(tmpName)
-			return fmt.Errorf("chmod temp runs log: %w", err)
-		}
-		if err := os.Rename(tmpName, s.runsPath()); err != nil {
-			os.Remove(tmpName)
-			return fmt.Errorf("commit runs log: %w", err)
+		if err := atomicfile.WritePrivate(s.runsPath(), buf); err != nil {
+			return fmt.Errorf("replace runs log: %w", err)
 		}
 		return nil
 	})

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/hszjj221/gg/internal/atomicfile"
 	"github.com/hszjj221/gg/internal/filelock"
 )
 
@@ -83,7 +84,7 @@ func (s *Store) Save(name string, tok Token) error {
 		if err != nil {
 			return fmt.Errorf("encode token: %w", err)
 		}
-		return writeFileAtomic(s.tokenPath(name), data, 0o600)
+		return atomicfile.WritePrivate(s.tokenPath(name), data)
 	})
 }
 
@@ -144,29 +145,4 @@ func (s *Store) List() ([]string, error) {
 		return nil
 	})
 	return out, err
-}
-
-// writeFileAtomic writes via a temp file plus rename.
-func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
-	if err != nil {
-		return fmt.Errorf("create temp file: %w", err)
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return fmt.Errorf("write temp file: %w", err)
-	}
-	if err := tmp.Chmod(perm); err != nil {
-		tmp.Close()
-		return fmt.Errorf("chmod temp file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close temp file: %w", err)
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return fmt.Errorf("rename temp file: %w", err)
-	}
-	return nil
 }

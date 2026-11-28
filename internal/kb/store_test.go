@@ -84,6 +84,29 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSaveIgnoresLegacyTemporaryPath(t *testing.T) {
+	kbDir := t.TempDir()
+	ix := testIndex()
+	legacyTemp := IndexPath(kbDir, ix.Name) + ".tmp"
+	if err := os.MkdirAll(legacyTemp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := ix.Save(kbDir); err != nil {
+		t.Fatalf("save with an occupied legacy temporary path: %v", err)
+	}
+	loaded, err := Load(kbDir, ix.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Chunks) != 3 || loaded.Chunks[1].Source != "b.md" {
+		t.Fatalf("loaded index chunks = %+v", loaded.Chunks)
+	}
+	info, err := os.Stat(legacyTemp)
+	if err != nil || !info.IsDir() {
+		t.Fatalf("legacy path changed: %v, %v", info, err)
+	}
+}
+
 func TestSaveRestrictivePermissions(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix permission bits are not enforced on Windows")

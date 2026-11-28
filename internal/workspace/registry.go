@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hszjj221/gg/internal/atomicfile"
 	"github.com/hszjj221/gg/internal/filelock"
 )
 
@@ -61,27 +62,7 @@ func (r *Registry) Save() error {
 	if err != nil {
 		return fmt.Errorf("encode workspace registry: %w", err)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(r.path), "workspaces-*.json")
-	if err != nil {
-		return fmt.Errorf("write workspace registry: %w", err)
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return fmt.Errorf("write workspace registry: %w", err)
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return fmt.Errorf("write workspace registry: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
-		return fmt.Errorf("write workspace registry: %w", err)
-	}
-	if err := os.Rename(tmpName, r.path); err != nil {
-		os.Remove(tmpName)
+	if err := atomicfile.WritePrivate(r.path, append(data, '\n')); err != nil {
 		return fmt.Errorf("write workspace registry: %w", err)
 	}
 	return nil
