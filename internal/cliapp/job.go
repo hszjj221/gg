@@ -12,7 +12,7 @@ import (
 	"github.com/hszjj221/gg/internal/app"
 	"github.com/hszjj221/gg/internal/bootstrap"
 	"github.com/hszjj221/gg/internal/config"
-	"github.com/hszjj221/gg/internal/daemon"
+	"github.com/hszjj221/gg/internal/pidfile"
 	"github.com/hszjj221/gg/internal/proactive"
 	"github.com/hszjj221/gg/internal/scheduler"
 	"github.com/hszjj221/gg/internal/userprofile"
@@ -162,7 +162,7 @@ func runJobAdd(cfg config.Config, store *scheduler.Store, args []string, stdout,
 		return 1
 	}
 	fmt.Fprintf(stdout, "job %s (%s) added; next run %s\n", added.ID, added.Name, formatJobTime(added.NextRun))
-	if !daemon.DaemonAlive(cfg.HomeDir) {
+	if !pidfile.Alive(cfg.HomeDir) {
 		fmt.Fprintln(stderr, "note: ggd is not running; jobs fire only while the daemon is alive")
 	}
 	return 0

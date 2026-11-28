@@ -3,14 +3,19 @@
 package filelock
 
 import (
+	"errors"
 	"os"
 	"syscall"
 )
 
-func lockFile(f *os.File) error {
-	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
-}
-
-func unlockFile(f *os.File) error {
-	return syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+func lockExclusive(f *os.File, nonblocking bool) error {
+	flags := syscall.LOCK_EX
+	if nonblocking {
+		flags |= syscall.LOCK_NB
+	}
+	err := syscall.Flock(int(f.Fd()), flags)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return ErrHeld
+	}
+	return err
 }

@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/hszjj221/gg/internal/filelock"
 )
 
 const (
@@ -90,15 +92,11 @@ func (s *Store) withLock(write bool, fn func(jobs *[]Job) error) error {
 // concurrent appends (AppendRun) from other daemon goroutines or from
 // `gg job run`, otherwise the rename can silently discard records.
 func (s *Store) withFileLock(fn func() error) error {
-	lock, err := os.OpenFile(s.lockPath(), os.O_CREATE|os.O_RDWR, 0o600)
+	release, err := filelock.Lock(s.lockPath())
 	if err != nil {
-		return fmt.Errorf("open scheduler lock: %w", err)
-	}
-	defer lock.Close()
-	if err := lockFile(lock); err != nil {
 		return fmt.Errorf("lock scheduler store: %w", err)
 	}
-	defer unlockFile(lock)
+	defer release()
 	return fn()
 }
 

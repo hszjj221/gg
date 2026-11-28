@@ -1,0 +1,8 @@
+# 架构治理进度
+
+- 起点为 `origin/main@a8c6300`，包含第一方插件、个人模式、主动摘要和 Web/Electron profile selector。本地 `main` 是较早的审查基线 `8776b83`。
+- 使用隔离分支 `hszjj221/architecture-governance`。每批提交包含迁移、兼容证据和相应约束。
+- 通过 `go list` 检查生产包依赖，并按领域、存储、适配器、UI 和工具链记录[地图](map.md)。基线 `make check` 通过。
+- 第一批迁移 scheduler、PID 探测和 daemon 单实例锁到共享 flock 实现，删除替代的四个 OS 文件，消除 CLI 到 daemon 的生产依赖。抽离 PID 所有权和合并重复测试，加入依赖及锁入口检查。[ADR-001](decisions.md#adr-001--由-filelock-提供-os-独占锁)
+- 第一批通过全量 make check、Windows amd64 交叉编译和改动包的 race 测试。go list -deps ./cmd/gg 确认 daemon、transport 和 Telegram 已移出终端二进制依赖。基线 Web/Electron 测试 22 项通过，Web 和 sidecar 构建通过。
+- 文档站基线测试 7 项通过，生产构建因不可发布的文档被改写为站内 URL 报告 14 条死链。先修复构建门禁，再处理存储文件的原子替换。涉及公开行为选择的工作见[任务池](backlog.md)。

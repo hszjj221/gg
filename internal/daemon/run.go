@@ -19,6 +19,7 @@ import (
 	"github.com/hszjj221/gg/internal/bootstrap"
 	"github.com/hszjj221/gg/internal/config"
 	"github.com/hszjj221/gg/internal/library"
+	"github.com/hszjj221/gg/internal/pidfile"
 	"github.com/hszjj221/gg/internal/transport/httpapi"
 	"github.com/hszjj221/gg/internal/transport/jsonrpc"
 	"github.com/hszjj221/gg/internal/transport/stdio"
@@ -204,14 +205,14 @@ func Run(ctx context.Context, argv []string, options Options) int {
 	// (which would make the desktop app unusable whenever a service
 	// daemon is installed) or doubling every channel.
 	channelsDisabled := false
-	pidCleanup, err := WritePidFile(cfg.HomeDir)
+	pidCleanup, err := pidfile.Acquire(cfg.HomeDir)
 	switch {
 	case err == nil:
 		cleanupPid = pidCleanup
-	case errors.Is(err, ErrAlreadyRunning) && exitOnStdinEOF:
+	case errors.Is(err, pidfile.ErrAlreadyRunning) && exitOnStdinEOF:
 		logger.Warn("another ggd instance is running; starting without channels")
 		channelsDisabled = true
-	case errors.Is(err, ErrAlreadyRunning):
+	case errors.Is(err, pidfile.ErrAlreadyRunning):
 		fmt.Fprintln(stderr, "ggd is already running")
 		return 1
 	default:

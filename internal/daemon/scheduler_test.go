@@ -190,48 +190,6 @@ func TestSanitizeJobName(t *testing.T) {
 	}
 }
 
-func TestPidFileLifecycle(t *testing.T) {
-	home := t.TempDir()
-	if DaemonAlive(home) {
-		t.Fatal("daemon should not be alive before pid file exists")
-	}
-	cleanup, err := WritePidFile(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !DaemonAlive(home) {
-		t.Fatal("daemon should be alive after writing pid file")
-	}
-	cleanup()
-	if DaemonAlive(home) {
-		t.Fatal("daemon should not be alive after cleanup")
-	}
-	// A stale pid file for a dead process must not read as alive.
-	if err := writePidFileForTest(t, home); err != nil {
-		t.Fatal(err)
-	}
-	if DaemonAlive(home) {
-		t.Fatal("stale pid file must not read as alive")
-	}
-}
-
-func TestWritePidFileEmptyHome(t *testing.T) {
-	if _, err := WritePidFile(""); err == nil {
-		t.Fatal("expected error for empty home")
-	}
-}
-
-func writePidFileForTest(t *testing.T, home string) error {
-	t.Helper()
-	// A stale pid file with no lock holder: 2^31-1 is not a live pid on any
-	// real system, and nothing holds the lock on this fresh file.
-	dir := filepath.Join(home, ".gg")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(dir, "ggd.pid"), []byte("2147483647\n"), 0o644)
-}
-
 func TestResolveJobWorkspaceRef(t *testing.T) {
 	home := t.TempDir()
 	legacyDir := t.TempDir()

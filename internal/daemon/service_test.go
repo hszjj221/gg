@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/hszjj221/gg/internal/pidfile"
 )
 
 func TestInstallUninstallService(t *testing.T) {
@@ -150,7 +152,7 @@ func TestDaemonStatus(t *testing.T) {
 		t.Errorf("status output = %q", out.String())
 	}
 	// A daemon holding the pidfile lock: alive.
-	cleanup, err := WritePidFile(home)
+	cleanup, err := pidfile.Acquire(home)
 	if err != nil {
 		t.Fatal(err)
 	}
