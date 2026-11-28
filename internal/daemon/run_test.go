@@ -140,3 +140,27 @@ func TestWatchStdinEOFWaitsForEOF(t *testing.T) {
 		t.Fatal("context not cancelled after stdin EOF")
 	}
 }
+
+func TestRunRejectsInvalidHTTPConfigBeforeAcquiringInstanceLock(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"missing token", []string{"--http", "127.0.0.1:0"}, "--token is required in HTTP mode"},
+		{"unapproved remote bind", []string{"--http", "0.0.0.0:0", "--token", "test-token"}, "HTTP address must be loopback"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			var stderr bytes.Buffer
+			args := append([]string{"--cwd", t.TempDir(), "--no-skills", "--no-memory", "--no-scheduler"}, tc.args...)
+			code := Run(t.Context(), args, testRunOptions(home, &stderr))
+			if code != 2 || !strings.Contains(stderr.String(), tc.want) {
+				t.Fatalf("Run = %d, stderr = %q; want exit 2 containing %q", code, stderr.String(), tc.want)
+			}
+			if _, err := os.Stat(filepath.Join(home, ".gg", "ggd.pid")); !os.IsNotExist(err) {
+				t.Fatalf("invalid HTTP config reached the instance lock: %v", err)
+			}
+		})
+	}
+}

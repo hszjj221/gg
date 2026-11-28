@@ -25,6 +25,7 @@ func TestPackageBoundaries(t *testing.T) {
 		"session":   {"cliapp", "daemon", "transport"},
 		"cliapp":    {"daemon", "transport"},
 		"daemon":    {"cliapp"},
+		"transport": {"config"},
 	}
 	files := os.DirFS("../..")
 	if err := fs.WalkDir(files, "internal", func(name string, entry fs.DirEntry, err error) error {

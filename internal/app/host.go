@@ -282,7 +282,7 @@ func (w *Runtime) CreateSessionInWorkspaceWithProfile(name, workspaceRef, profil
 	if profile != "" {
 		parsed, err := config.ParseProfile(profile)
 		if err != nil {
-			return Snapshot{}, err
+			return Snapshot{}, wrapError(ErrorInvalidProfile, false, err, "%s", err)
 		}
 		profile = parsed
 	}

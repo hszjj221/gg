@@ -104,7 +104,7 @@ func TestHandlerRejectsInvalidSessionProfileWithoutCreatingSession(t *testing.T)
 	response := NewHandler(rt).Handle(context.Background(), Request{
 		Method: "session.create", Params: []byte(`{"name":"invalid","profile":"garbage"}`),
 	})
-	if response.Error == nil || response.Error.Code != -32602 || !strings.Contains(response.Error.Message, "profile must be coding or personal") {
+	if response.Error == nil || response.Error.Code != -32602 || response.Error.Data != nil || !strings.Contains(response.Error.Message, "profile must be coding or personal") {
 		t.Fatalf("unexpected invalid-profile response: %+v", response)
 	}
 	sessions, err := rt.ListSessions()

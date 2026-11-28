@@ -16,6 +16,7 @@ const (
 	ErrorApprovalExpired     ErrorCode = "approval_expired"
 	ErrorEventHistoryExpired ErrorCode = "event_history_expired"
 	ErrorSessionConflict     ErrorCode = "session_conflict"
+	ErrorInvalidProfile      ErrorCode = "invalid_profile"
 	ErrorInvalidAction       ErrorCode = "invalid_action"
 	ErrorArtifactNotFound    ErrorCode = "artifact_not_found"
 	// ErrorWorkspaceMismatch reports a session bound to a different

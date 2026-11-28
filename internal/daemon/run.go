@@ -241,14 +241,6 @@ func Run(ctx context.Context, argv []string, options Options) int {
 		}
 		return 0
 	}
-	if token == "" {
-		fmt.Fprintln(stderr, "--token is required in HTTP mode")
-		return 2
-	}
-	if !allowRemote && !isLoopbackAddress(httpAddress) {
-		fmt.Fprintln(stderr, "HTTP address must be loopback unless --allow-remote is set")
-		return 2
-	}
 	listener, err := net.Listen("tcp", httpAddress)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
