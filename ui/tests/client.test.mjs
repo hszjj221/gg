@@ -119,7 +119,7 @@ beforeEach(() => {
       }
       case 'session.rename':
         if (fixture.pendingRename) await fixture.pendingRename;
-        session.sessionName = params.name;
+        session.sessionName = params.name.replace(/\u0085+$/u, '');
         return response(session);
       case 'run.start':
         if (fixture.failStart)
@@ -339,6 +339,90 @@ test('A completed run publishes a newer session list than an earlier rename refr
   assert.match(count(), /2 条消息/);
   await act(async () => finishList());
   assert.match(count(), /2 条消息/);
+});
+
+for (const confirmed of ['Canonical title', '会话一']) {
+  test(`The title reflects the daemon's confirmed name ${confirmed} before a list refresh`, async () => {
+    await mountApp();
+    let finishList;
+    fixture.pendingLists.push(new Promise((resolve) => { finishList = resolve; }));
+
+    await editSessionTitle(`${confirmed}\u0085`);
+    assert.equal(fixture.sessions[0].sessionName, confirmed);
+    assert.equal(document.querySelector('.title-editor input')?.value, confirmed);
+
+    await act(async () => finishList());
+    assert.ok(sessionButton(confirmed));
+  });
+}
+
+test('A delayed list refresh cannot mask a newer title loaded by session.open', async () => {
+  await mountApp();
+  let finishList;
+  fixture.pendingLists.push(new Promise((resolve) => { finishList = resolve; }));
+  await editSessionTitle('Locally saved title');
+  fixture.sessions[0].sessionName = 'Externally saved title';
+
+  await click(sessionButton('会话二'));
+  await click(sessionButton('会话一'));
+  assert.equal(document.querySelector('.title-editor input')?.value, 'Externally saved title');
+  await editSessionTitle('Locally saved title');
+  assert.equal(fixture.sessions[0].sessionName, 'Locally saved title');
+
+  await act(async () => finishList());
+});
+
+for (const latest of ['Second title', '会话一']) {
+  test(`A later rename persists after a slow earlier write when the new title is ${latest}`, async () => {
+    await mountApp();
+    let finishFirst;
+    fixture.pendingRename = new Promise((resolve) => { finishFirst = resolve; });
+    await editSessionTitle('First unfinished write');
+    fixture.pendingRename = null;
+    await editSessionTitle(latest);
+
+    await act(async () => finishFirst());
+    assert.equal(fixture.sessions[0].sessionName, latest);
+    assert.equal(document.querySelector('.title-editor input')?.value, latest);
+    assert.ok(sessionButton(latest));
+  });
+}
+
+test('A failed earlier rename does not cancel the next title write', async () => {
+  await mountApp();
+  let failFirst;
+  fixture.pendingRename = new Promise((_resolve, reject) => { failFirst = reject; });
+  await editSessionTitle('Earlier title');
+  fixture.pendingRename = null;
+  await editSessionTitle('Latest title');
+
+  await act(async () => failFirst(new Error('previous write failed')));
+  assert.equal(fixture.sessions[0].sessionName, 'Latest title');
+  assert.equal(document.querySelector('[role="alert"]')?.textContent, undefined);
+  assert.ok(sessionButton('Latest title'));
+});
+
+
+test('A failed latest title can be escaped to the last confirmed write', async () => {
+  await mountApp();
+  let finishFirst;
+  fixture.pendingRename = new Promise((resolve) => { finishFirst = resolve; });
+  await editSessionTitle('Confirmed first title');
+  let failSecond;
+  fixture.pendingRename = new Promise((_resolve, reject) => { failSecond = reject; });
+  await editSessionTitle('Unsaved second title');
+
+  await act(async () => finishFirst());
+  const title = document.querySelector('.title-editor input');
+  assert.equal(title.value, 'Unsaved second title');
+  await act(async () => failSecond(new Error('second rename failed')));
+  assert.match(document.querySelector('[role="alert"]')?.textContent || '', /second rename failed/);
+
+  await act(async () => title.focus());
+  await act(async () => title.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  assert.equal(title.value, 'Confirmed first title');
+  assert.equal(fixture.sessions[0].sessionName, 'Confirmed first title');
+  assert.ok(sessionButton('Confirmed first title'));
 });
 
 test('A completed rename preserves a new title edit and Escape restores the saved name', async () => {

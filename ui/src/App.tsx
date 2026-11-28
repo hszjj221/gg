@@ -8,8 +8,14 @@ import { Icon, type IconName } from './Icons';
 import { Markdown } from './Markdown';
 import type { SessionSummary, SessionUpdate, Snapshot, TreeItem } from './types';
 
+interface PendingRename {
+  pendingName: string | null;
+  write: Promise<Snapshot | null>;
+}
+
 interface ConnectionAttempt {
   restoreSelection: boolean;
+  renames: Map<string, PendingRename>;
 }
 
 export function App() {
@@ -47,7 +53,6 @@ export function App() {
   const stickToBottomRef = useRef(true);
   const actionLockRef = useRef(false);
   const cancelRenameRef = useRef(false);
-  const renameRequestsRef = useRef(new Map<string, symbol>());
   const titleEditingRef = useRef(false);
   const titleSessionRef = useRef<string | undefined>(undefined);
   const connectionAttemptRef = useRef<ConnectionAttempt | null>(null);
@@ -86,7 +91,7 @@ export function App() {
 
   const connect = useCallback(
     async (client: API) => {
-      const attempt: ConnectionAttempt = { restoreSelection: true };
+      const attempt: ConnectionAttempt = { restoreSelection: true, renames: new Map() };
       connectionAttemptRef.current = attempt;
       const isCurrent = () => connectionAttemptRef.current === attempt;
       const canRestore = () => isCurrent() && attempt.restoreSelection;
@@ -165,11 +170,13 @@ export function App() {
   );
 
   useEffect(() => {
-    if (titleSessionRef.current !== current?.sessionId || !titleEditingRef.current) {
-      setName(current?.sessionName || '');
+    const sessionId = current?.sessionId;
+    if (titleSessionRef.current !== sessionId || !titleEditingRef.current) {
+      const pending = sessionId ? connectionAttemptRef.current?.renames.get(sessionId) : undefined;
+      setName(pending?.pendingName ?? current?.sessionName ?? '');
       titleEditingRef.current = false;
     }
-    titleSessionRef.current = current?.sessionId;
+    titleSessionRef.current = sessionId;
   }, [current?.sessionId, current?.sessionName]);
 
   useEffect(() => {
@@ -304,31 +311,43 @@ export function App() {
       cancelRenameRef.current = false;
       return;
     }
-    if (!api || !current || busy || name.trim() === current.sessionName) return;
-    const sessionId = current.sessionId;
-    const request = Symbol();
     const connection = connectionAttemptRef.current;
-    renameRequestsRef.current.set(sessionId, request);
+    if (!api || !current || busy || !connection) return;
+    const sessionId = current.sessionId;
+    const previous = connection.renames.get(sessionId);
+    const title = name.trim();
+    if (title === (previous?.pendingName ?? current.sessionName)) return;
+
+    const sendRename = async () => {
+      if (connectionAttemptRef.current !== connection) return null;
+      return api.renameSession(sessionId, title);
+    };
+    // Queue only writes. Sidebar reads use their own response ordering.
+    const write = previous ? previous.write.catch(() => null).then(sendRename) : sendRename();
+    const request: PendingRename = { pendingName: title, write };
+    connection.renames.set(sessionId, request);
     setError('');
     try {
-      const renamed = await api.renameSession(sessionId, name.trim());
+      const renamed = await write;
+      if (!renamed || connectionAttemptRef.current !== connection) return;
+      request.pendingName = null;
       if (
-        renameRequestsRef.current.get(sessionId) !== request ||
-        connectionAttemptRef.current !== connection
-      ) return;
+        connection.renames.get(sessionId) === request &&
+        titleSessionRef.current === sessionId &&
+        !titleEditingRef.current
+      ) {
+        setName(renamed.sessionName);
+      }
       setCurrent((selected) =>
         selected?.sessionId === sessionId ? { ...selected, sessionName: renamed.sessionName } : selected,
       );
       await loadSessions(api);
     } catch (cause) {
-      if (
-        renameRequestsRef.current.get(sessionId) === request &&
-        connectionAttemptRef.current === connection
-      ) {
+      if (connection.renames.get(sessionId) === request && connectionAttemptRef.current === connection) {
         setError(errorMessage(cause));
       }
     } finally {
-      if (renameRequestsRef.current.get(sessionId) === request) renameRequestsRef.current.delete(sessionId);
+      if (connection.renames.get(sessionId) === request) connection.renames.delete(sessionId);
     }
   }
 
