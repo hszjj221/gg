@@ -86,15 +86,13 @@ func (t KBSearchTool) Execute(ctx context.Context, raw json.RawMessage) ToolResu
 	if err != nil {
 		return errorResult(fmt.Errorf("kb_search: %v; build one with `gg kb index <dir>`", err))
 	}
-	if ix.EmbedBaseURL != "" && !kb.SameEndpoint(ix.EmbedBaseURL, t.baseURL) {
-		return errorResult(fmt.Errorf("kb_search: index was built with embeddings endpoint %s, but the agent is configured with %s; set GG_EMBED_BASE_URL=%s (and GG_EMBED_API_KEY) or rebuild the index",
-			ix.EmbedBaseURL, t.baseURL, ix.EmbedBaseURL))
+	resolved, err := ix.QueryEmbedder(t.apiKey, t.baseURL)
+	if err != nil {
+		return errorResult(fmt.Errorf("kb_search: %w", err))
 	}
 	emb := t.embedder
 	if emb == nil {
-		// Embed the query with the exact model the index was built with;
-		// mixing embedding models silently corrupts similarity scores.
-		emb = kb.NewOpenAIEmbedder(t.apiKey, t.baseURL, ix.Model)
+		emb = resolved
 	}
 	vecs, err := emb.Embed(ctx, []string{input.Query})
 	if err != nil {

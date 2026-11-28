@@ -73,7 +73,13 @@ const EmbedCredentialsName = "embed"
 // embeddings API key.
 const EmbedAPIKeyEnv = "GG_EMBED_API_KEY"
 
-// ResolveEmbedKey returns the API key for embeddings calls (kb index and
+// ResolveEmbedding chooses the embedding key and base URL. An explicit URL
+// overrides the dedicated embedding URL, which overrides the chat endpoint.
+func (c Config) ResolveEmbedding(explicitKey, explicitURL string) (apiKey, baseURL string) {
+	return c.resolveEmbedKey(explicitKey), first(explicitURL, c.EmbedBaseURL, c.BaseURL)
+}
+
+// resolveEmbedKey returns the API key for embeddings calls (kb index and
 // kb_search). It reuses the AuthResolver chain so the dedicated
 // embeddings key enjoys the same layers as chat provider keys:
 //
@@ -86,7 +92,7 @@ const EmbedAPIKeyEnv = "GG_EMBED_API_KEY"
 // This is the single convergence point: the CLI (`gg kb`) and the agent
 // (kb_search tool) must resolve identically, otherwise an index built by
 // one cannot be queried by the other.
-func (c Config) ResolveEmbedKey(explicitKey string) string {
+func (c Config) resolveEmbedKey(explicitKey string) string {
 	if key := (AuthResolver{
 		CLIOverride:     explicitKey,
 		CredentialsPath: filepath.Join(c.HomeDir, ".gg", CredentialsFileName),

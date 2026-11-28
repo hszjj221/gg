@@ -41,3 +41,11 @@ JSONL 库打开任何路径前都执行父目录 chmod。CLI 给出显式文件�
 采用只负责文件替换的模块。它创建唯一的同目录临时文件，完成权限设置、可选内容同步和取消检查后执行 rename；失败时清理临时文件。单条记录编解码、文件格式、读改写锁、上传限额和多文件补偿仍由各业务模块负责。原来对会话 rewrite、Telegram offset 和授权写入执行的内容同步继续执行。parent directory fsync 不在现有持久化契约内。
 
 迁移 artifact、connector、library、KB、scheduler、session rewrite、standingauth、Telegram、workspace 和文本工具。session 的陈旧租约换名和 memory 的旧文件备份是独立移动，按原语义保留。构建检查约束新的直接 os.Rename 调用。调度故障测试在存储事务边界注入失败，旧的固定临时文件名不再是测试契约。
+
+## ADR-005 · 客户端复用已解析的连接配置
+
+状态：已实施。
+
+媒体工具缓存原先自己拼接端点、密钥和目录，与真正构建客户端的结构各维护一套字段。缓存直接比较 config.MediaClientConfig 的结果，CLI、Telegram 和工具继续共用既有配置解析。相同有效路径复用客户端，已解析端点或配置变化触发重建。
+
+知识库的连接优先级由 config.ResolveEmbedding 决定，合并原有的两套 base URL fallback，同时保留现有的凭证优先级。索引决定查询使用的模型及端点兼容性，CLI search/eval 与工具使用同一构造路径。旧索引缺少端点时继续兼容；不匹配的端点在发出查询前返回错误。索引默认模型、数据格式、CLI 退出码及配置名保持原契约。

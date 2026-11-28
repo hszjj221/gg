@@ -113,8 +113,40 @@ func TestSameEndpoint(t *testing.T) {
 		{"", "", true},
 	}
 	for _, c := range cases {
-		if got := SameEndpoint(c.a, c.b); got != c.want {
-			t.Fatalf("SameEndpoint(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
+		if got := sameEndpoint(c.a, c.b); got != c.want {
+			t.Fatalf("sameEndpoint(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
 		}
+	}
+}
+
+func TestQueryEmbedderUsesIndexModelAndGuardsEndpoint(t *testing.T) {
+	index := &Index{Model: "indexed-model", EmbedBaseURL: "https://embed.example/v1"}
+	for _, tc := range []struct {
+		name     string
+		indexURL string
+		baseURL  string
+		wantErr  bool
+	}{
+		{"equivalent trailing slash", index.EmbedBaseURL, "https://embed.example/v1/", false},
+		{"different endpoint", index.EmbedBaseURL, "https://other.example/v1", true},
+		{"legacy manifest", "", "https://other.example/v1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ix := *index
+			ix.EmbedBaseURL = tc.indexURL
+			emb, err := ix.QueryEmbedder("test-key", tc.baseURL)
+			if tc.wantErr {
+				if err == nil || emb != nil {
+					t.Fatalf("mismatch accepted: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if emb.Model() != index.Model {
+				t.Errorf("query model = %q, want %q", emb.Model(), index.Model)
+			}
+		})
 	}
 }

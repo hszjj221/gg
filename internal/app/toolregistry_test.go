@@ -214,11 +214,16 @@ func TestProviderDegradeLogic(t *testing.T) {
 
 func TestToolMemoMediaClientRebuildsOnConfigChange(t *testing.T) {
 	m := &ToolMemo{}
-	cfg := config.Config{BaseURL: "https://a.example.com", HomeDir: "/tmp/x"}
+	cfg := config.Config{BaseURL: "https://a.example.com", HomeDir: t.TempDir()}
 	c1 := m.MediaClient(cfg)
 	c2 := m.MediaClient(cfg)
 	if c1 == nil || c1 != c2 {
 		t.Fatal("same config must return the same memoized client")
+	}
+	alias := cfg
+	alias.HomeDir += string(filepath.Separator) + "."
+	if got := m.MediaClient(alias); got != c1 {
+		t.Fatal("equivalent resolved config must reuse the same client")
 	}
 	cfg.BaseURL = "https://b.example.com"
 	if c3 := m.MediaClient(cfg); c3 == c1 {

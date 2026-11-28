@@ -10,7 +10,7 @@ import (
 )
 
 // TestResolveEmbedConfigConvergesWithAgent verifies `gg kb` resolves the
-// embeddings key through the same Config.ResolveEmbedKey chain the agent's
+// embeddings key through the same Config.ResolveEmbedding chain the agent's
 // kb_search tool uses: a credentials.json "embed" entry is honored even
 // when no flag, env var, or chat key is set (core-runtime.md P1 #1).
 func TestResolveEmbedConfigConvergesWithAgent(t *testing.T) {
@@ -40,6 +40,18 @@ func TestResolveEmbedConfigConvergesWithAgent(t *testing.T) {
 	}
 	if ec.apiKey != "flag-key" {
 		t.Fatalf("expected flag key to win, got %q", ec.apiKey)
+	}
+	if ec.baseURL != cfg.BaseURL {
+		t.Fatalf("expected fallback to chat endpoint, got %q", ec.baseURL)
+	}
+	cfg.EmbedBaseURL = "https://dedicated.example.com"
+	ec, err = resolveEmbedConfig(cfg, cli.Args{})
+	if err != nil || ec.baseURL != cfg.EmbedBaseURL {
+		t.Fatalf("config endpoint = %q, %v", ec.baseURL, err)
+	}
+	ec, err = resolveEmbedConfig(cfg, cli.Args{KBEmbedBase: "https://override.example.com"})
+	if err != nil || ec.baseURL != "https://override.example.com" {
+		t.Fatalf("flag endpoint = %q, %v", ec.baseURL, err)
 	}
 
 	// Nothing anywhere: the documented error, not a silent empty key.

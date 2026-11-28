@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"runtime"
-	"strings"
 	"sync"
 
 	"github.com/hszjj221/gg/internal/agent"
@@ -23,7 +22,7 @@ type ToolMemo struct {
 	mu               sync.Mutex
 	chromiumResolved bool
 	chromiumOK       bool
-	mediaKey         string
+	mediaConfig      media.Config
 	mediaClient      *media.Client
 	mcpConnector     *mcp.Connector
 }
@@ -50,26 +49,15 @@ func (m *ToolMemo) ChromiumOK() bool {
 func (m *ToolMemo) MediaClient(cfg config.Config) *media.Client {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	baseURL := firstNonEmpty(cfg.MediaBaseURL, cfg.BaseURL)
-	if baseURL == "" {
-		m.mediaClient = nil
-		m.mediaKey = ""
-		return nil
-	}
-	key := strings.Join([]string{baseURL,
-		firstNonEmpty(cfg.MediaAPIKey, cfg.APIKey),
-		cfg.MediaImageModel, cfg.MediaTTSModel, cfg.MediaSTTModel,
-		cfg.HomeDir,
-	}, "\x00")
-	mc, ok := cfg.MediaClientConfig()
+	resolved, ok := cfg.MediaClientConfig()
 	if !ok {
 		m.mediaClient = nil
-		m.mediaKey = ""
+		m.mediaConfig = media.Config{}
 		return nil
 	}
-	if m.mediaClient == nil || m.mediaKey != key {
-		m.mediaKey = key
-		m.mediaClient = media.NewClient(mc)
+	if m.mediaClient == nil || m.mediaConfig != resolved {
+		m.mediaConfig = resolved
+		m.mediaClient = media.NewClient(resolved)
 	}
 	return m.mediaClient
 }
@@ -171,13 +159,9 @@ func buildKBTools(ctx context.Context, tc ToolContext) ([]agent.Tool, error) {
 	// built with; prefer dedicated embedding config, fall back to the
 	// chat provider. An endpoint mismatch is rejected at call time
 	// (fail closed) rather than silently querying the wrong service.
-	// The key resolves through Config.ResolveEmbedKey — the same chain
+	// The connection resolves through Config.ResolveEmbedding — the same chain
 	// `gg kb` uses — so CLI-built indexes are always queryable here.
-	embedKey := tc.Config.ResolveEmbedKey("")
-	embedBase := tc.Config.EmbedBaseURL
-	if embedBase == "" {
-		embedBase = tc.Config.BaseURL
-	}
+	embedKey, embedBase := tc.Config.ResolveEmbedding("", "")
 	return []agent.Tool{
 		tools.NewKBSearchTool(tc.Config.KBDir, embedKey, embedBase, tools.KBSearchOptions{}),
 	}, nil

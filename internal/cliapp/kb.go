@@ -38,15 +38,12 @@ type embedConfig struct {
 }
 
 func resolveEmbedConfig(cfg config.Config, args cli.Args) (embedConfig, error) {
-	// Precedence: explicit flag > dedicated embedding config > chat provider.
-	// The key goes through Config.ResolveEmbedKey so `gg kb` and the agent's
-	// kb_search tool resolve identically (explicit > credentials.json
-	// "embed" > GG_EMBED_API_KEY > chat provider key).
-	ec := embedConfig{
-		apiKey:  cfg.ResolveEmbedKey(args.KBEmbedKey),
-		baseURL: firstNonEmpty(args.KBEmbedBase, cfg.EmbedBaseURL, cfg.BaseURL),
-		model:   firstNonEmpty(args.KBEmbedModel, defaultEmbedModel),
+	apiKey, baseURL := cfg.ResolveEmbedding(args.KBEmbedKey, args.KBEmbedBase)
+	model := args.KBEmbedModel
+	if model == "" {
+		model = defaultEmbedModel
 	}
+	ec := embedConfig{apiKey: apiKey, baseURL: baseURL, model: model}
 	if ec.apiKey == "" {
 		return ec, fmt.Errorf("embeddings API key is required: pass --embed-api-key, set GG_EMBED_API_KEY, add an \"embed\" entry to ~/.gg/credentials.json, or configure the chat provider key")
 	}
@@ -56,32 +53,15 @@ func resolveEmbedConfig(cfg config.Config, args cli.Args) (embedConfig, error) {
 	return ec, nil
 }
 
-// checkEmbedEndpoint fails closed when the index was built with a different
-// embeddings endpoint than the one currently configured: querying the wrong
-// endpoint fails outright or, worse, returns vectors from an incompatible
-// model that silently corrupt rankings.
-func checkEmbedEndpoint(ix *kb.Index, baseURL string) error {
-	if ix.EmbedBaseURL != "" && !kb.SameEndpoint(ix.EmbedBaseURL, baseURL) {
-		return fmt.Errorf("embeddings endpoint mismatch: index was built with %s, but the current endpoint is %s; set GG_EMBED_BASE_URL=%s (and GG_EMBED_API_KEY) or rebuild the index",
-			ix.EmbedBaseURL, baseURL, ix.EmbedBaseURL)
-	}
-	return nil
-}
-
 // embedKeyEphemeral reports whether the embeddings key comes only from the
 // --embed-api-key flag: visible to this CLI invocation, invisible to the
 // agent's later kb_search queries (which resolve without the flag).
 func embedKeyEphemeral(cfg config.Config, args cli.Args) bool {
-	return args.KBEmbedKey != "" && cfg.ResolveEmbedKey("") == ""
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if v != "" {
-			return v
-		}
+	if args.KBEmbedKey == "" {
+		return false
 	}
-	return ""
+	key, _ := cfg.ResolveEmbedding("", "")
+	return key == ""
 }
 
 func kbName(args cli.Args) string {
@@ -140,12 +120,11 @@ func runKBSearch(ctx context.Context, cfg config.Config, args cli.Args, stdout, 
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
-	if err := checkEmbedEndpoint(ix, ec.baseURL); err != nil {
+	emb, err := ix.QueryEmbedder(ec.apiKey, ec.baseURL)
+	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	// Always embed with the index's own model; mixing models corrupts scores.
-	emb := kb.NewOpenAIEmbedder(ec.apiKey, ec.baseURL, ix.Model)
 	vecs, err := emb.Embed(ctx, []string{args.KBQuery})
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -197,11 +176,11 @@ func runKBEval(ctx context.Context, cfg config.Config, args cli.Args, stdout, st
 		fmt.Fprintln(stderr, "kb eval: no cases in file")
 		return 2
 	}
-	if err := checkEmbedEndpoint(ix, ec.baseURL); err != nil {
+	emb, err := ix.QueryEmbedder(ec.apiKey, ec.baseURL)
+	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	emb := kb.NewOpenAIEmbedder(ec.apiKey, ec.baseURL, ix.Model)
 	topK := args.KBTopK
 	if topK <= 0 {
 		topK = 5

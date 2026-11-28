@@ -43,6 +43,17 @@ func NewOpenAIEmbedder(apiKey, baseURL, model string) *OpenAIEmbedder {
 	}
 }
 
+// QueryEmbedder uses the index's recorded model and rejects a different
+// endpoint. Older indexes without an endpoint keep accepting the current
+// configuration.
+func (ix *Index) QueryEmbedder(apiKey, baseURL string) (*OpenAIEmbedder, error) {
+	if ix.EmbedBaseURL != "" && !sameEndpoint(ix.EmbedBaseURL, baseURL) {
+		return nil, fmt.Errorf("embeddings endpoint mismatch: index was built with %s, but the current endpoint is %s; set GG_EMBED_BASE_URL=%s (and GG_EMBED_API_KEY) or rebuild the index",
+			ix.EmbedBaseURL, baseURL, ix.EmbedBaseURL)
+	}
+	return NewOpenAIEmbedder(apiKey, baseURL, ix.Model), nil
+}
+
 func (e *OpenAIEmbedder) Model() string { return e.model }
 
 type embeddingsRequest struct {
@@ -128,8 +139,8 @@ func snippet(b []byte, n int) string {
 	return string(b[:n]) + "..."
 }
 
-// SameEndpoint reports whether two embeddings base URLs identify the same
+// sameEndpoint reports whether two embeddings base URLs identify the same
 // endpoint, ignoring a trailing slash (the embedder normalizes the same way).
-func SameEndpoint(a, b string) bool {
+func sameEndpoint(a, b string) bool {
 	return strings.TrimRight(a, "/") == strings.TrimRight(b, "/")
 }

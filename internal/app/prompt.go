@@ -52,16 +52,6 @@ func (s *promptBuilder) systemMessages(cfg config.Config) ([]agent.Message, erro
 	return messages, nil
 }
 
-// firstNonEmpty returns the first non-empty string.
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
 // userLocation resolves the user's timezone for calendar tools. When the
 // profile timezone is set but not a valid IANA name, it returns the error
 // so calendar tools refuse to run rather than silently interpreting
