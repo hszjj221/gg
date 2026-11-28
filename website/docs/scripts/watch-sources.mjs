@@ -1,15 +1,19 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { pages } from "../pages.mjs";
+
+const sources = new Set(pages.map(({ src }) => src));
+
 export function shouldResync(kind, filename) {
-  const base = path.basename(String(filename ?? ""));
-  if (base === "") return false;
-  if (kind === "root") return base === "README.md" || base === "README.zh-CN.md";
-  if (kind === "docs") return base.endsWith(".md");
+  if (!filename) return false;
+  const base = path.basename(String(filename));
+  if (kind === "root") return sources.has(base);
+  if (kind === "docs") return sources.has("docs/" + base);
   return false;
 }
 
-// Watch the repository README files and docs/ markdown. VitePress only sees the
+// Watch the published README and guide sources. VitePress only sees the
 // generated copies under website/docs/src, so this is what keeps `npm run dev` current.
 export function watchSources(onChange, dirs) {
   const notify = (kind) => (_event, filename) => {

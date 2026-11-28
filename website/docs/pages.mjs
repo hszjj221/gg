@@ -9,3 +9,16 @@ export const docs = [
   { name: "telegram", zh: "Telegram", en: "Telegram" },
   { name: "diagnostics", zh: "诊断", en: "Diagnostics" },
 ];
+
+export const pages = [
+  { src: "README.zh-CN.md", dest: "index.md" },
+  { src: "README.md", dest: "en/index.md" },
+  ...docs.flatMap(({ name }) => [
+    { src: "docs/" + name + ".zh-CN.md", dest: name + ".md" },
+    { src: "docs/" + name + ".md", dest: "en/" + name + ".md" },
+  ]),
+];
+
+export const publishedRoutes = new Map(
+  pages.map(({ src, dest }) => [src, "/" + dest.replace(/(^|\/)index\.md$/, "$1").replace(/\.md$/, "")]),
+);

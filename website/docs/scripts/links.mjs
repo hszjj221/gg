@@ -1,31 +1,26 @@
-const GITHUB_BLOB = "https://github.com/hszjj221/gg/blob/main/";
+import { posix as path } from "node:path";
+import { publishedRoutes } from "../pages.mjs";
 
-// Rewrite relative links so pages generated from the repo still resolve.
-// Chinese docs are the site root. English docs live under /en/.
-export function rewriteHref(raw) {
-  const original = String(raw).trim();
-  if (original === "" || original.startsWith("#") || original.startsWith("//")) return original;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(original)) return original;
+const GITHUB_REPO = "https://github.com/hszjj221/gg";
 
-  const hashAt = original.indexOf("#");
-  const hash = hashAt >= 0 ? original.slice(hashAt) : "";
-  let href = hashAt >= 0 ? original.slice(0, hashAt) : original;
-  while (href.startsWith("./") || href.startsWith("../")) {
-    href = href.startsWith("./") ? href.slice(2) : href.slice(3);
+// Resolve repository-relative markdown links from the source file's location.
+export function rewriteHref(raw, source) {
+  const href = String(raw).trim();
+  if (!href || href.startsWith("#") || href.startsWith("/") || /^[a-z][a-z0-9+.-]*:/i.test(href)) {
+    return href;
   }
-  if (href === "") return hash || original;
 
-  if (href === "SECURITY.md" || href === "LICENSE" || href === "CONTRIBUTING.md" || href === "docs/demo.tape") {
-    return GITHUB_BLOB + href;
-  }
-  if (href === "README.zh-CN.md") return `/${hash}`;
-  if (href === "README.md") return `/en/${hash}`;
+  const suffixAt = href.search(/[?#]/);
+  const target = suffixAt < 0 ? href : href.slice(0, suffixAt);
+  const suffix = suffixAt < 0 ? "" : href.slice(suffixAt);
+  if (!target) return href;
 
-  let match = href.match(/^(?:docs\/)?([A-Za-z0-9-]+)\.zh-CN\.md$/);
-  if (match) return `/${match[1]}${hash}`;
-  match = href.match(/^(?:docs\/)?([A-Za-z0-9-]+)\.md$/);
-  if (match) return `/en/${match[1]}${hash}`;
-  return original;
+  const repoPath = path.join(path.dirname(source), target);
+  const route = publishedRoutes.get(repoPath);
+  if (route) return route + suffix;
+
+  const kind = repoPath.endsWith("/") ? "tree" : "blob";
+  return GITHUB_REPO + "/" + kind + "/main/" + repoPath + suffix;
 }
 
 // Explicit <a id> anchors are how the usage guide and the Chinese architecture
@@ -62,7 +57,7 @@ export function hoistHtmlAnchors(text) {
   return out.join("\n");
 }
 
-export function rewriteMarkdown(text) {
+export function rewriteMarkdown(text, source) {
   const lines = text.split("\n");
   let fence = null;
   const rewritten = lines
@@ -76,7 +71,7 @@ export function rewriteMarkdown(text) {
       }
       if (fence) return line;
       return line.replace(/(!?\[[^\]]*\])\(([^)\s]+)(\s+"[^"]*")?\)/g, (full, label, href, title = "") => {
-        const next = rewriteHref(href);
+        const next = rewriteHref(href, source);
         return `${label}(${next}${title || ""})`;
       });
     })

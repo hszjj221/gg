@@ -13,3 +13,13 @@ artifact、library、connector 和 workspace 已经使用 `filelock`；scheduler
 保留 `~/.gg/ggd.pid`、`jobs.lock`、用户权限、单实例退出、Electron sidecar 降级和不支持 flock 时拒绝守护进程启动的行为。只有实际锁竞争会被 PID 探测认作运行中。Session 的 O_EXCL 租约仍由 session 管理，其陈旧写入和恢复契约与 flock 不同。
 
 Go 测试扫描所有平台变体，要求相关核心包与适配器按方向依赖，直接 flock 调用集中到 `filelock`。锁竞争、释放、陈旧 PID、权限迁移及 sidecar 行为由现有和补充用例验证。
+
+## ADR-002 · 文档发布清单决定站内路由
+
+状态：已实施。
+
+原先链接改写把所有一级 Markdown 当成站内页面。生成器只复制清单中的文章，导致从 README、架构与使用说明指向两份新设计文档的 14 条链接使生产构建失败。
+
+可以把缺失的页面逐个加入站点，也可以让链接解析复用生成器的发布清单。前者会扩大公开站点范围，并保留同样的漂移。采用清单方案，保持现有双语页面与站内 URL。脚本按源文件位置解析仓库相对链接，从清单获取已发布页面的路由。其余目标保留为 GitHub 源文件链接。开发监听也使用同一清单。
+
+VitePress 仍检查站内死链。CI 执行生产文档构建，使用已有的 make check 跑 Go 门禁。build:web 已执行类型检查，因此 CI 只运行一次 tsc。

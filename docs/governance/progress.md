@@ -6,3 +6,5 @@
 - 第一批迁移 scheduler、PID 探测和 daemon 单实例锁到共享 flock 实现，删除替代的四个 OS 文件，消除 CLI 到 daemon 的生产依赖。抽离 PID 所有权和合并重复测试，加入依赖及锁入口检查。[ADR-001](decisions.md#adr-001--由-filelock-提供-os-独占锁)
 - 第一批通过全量 make check、Windows amd64 交叉编译和改动包的 race 测试。go list -deps ./cmd/gg 确认 daemon、transport 和 Telegram 已移出终端二进制依赖。基线 Web/Electron 测试 22 项通过，Web 和 sidecar 构建通过。
 - 文档站基线测试 7 项通过，生产构建因不可发布的文档被改写为站内 URL 报告 14 条死链。先修复构建门禁，再处理存储文件的原子替换。涉及公开行为选择的工作见[任务池](backlog.md)。
+
+- 第二批修复 14 条站内死链，发布清单同时驱动同步、链接和监听。10 项脚本测试及生产构建通过，重复验证了两个真实文件监听用例，检查了生成的双语页面链接。CI 增加文档构建并复用已有 Go 检查入口。[ADR-002](decisions.md#adr-002--文档发布清单决定站内路由)
