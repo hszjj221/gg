@@ -17,6 +17,7 @@ const (
 	ErrorEventHistoryExpired ErrorCode = "event_history_expired"
 	ErrorSessionConflict     ErrorCode = "session_conflict"
 	ErrorInvalidAction       ErrorCode = "invalid_action"
+	ErrorInvalidProfile      ErrorCode = "invalid_profile"
 	ErrorArtifactNotFound    ErrorCode = "artifact_not_found"
 	// ErrorWorkspaceMismatch reports a session bound to a different
 	// workspace than the one requested. Messages name the workspace only;

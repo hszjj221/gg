@@ -66,3 +66,11 @@
 - 原子替换：artifact、library、connector、workspace、scheduler、Telegram、standingauth 等各自管理临时文件。优先查验语义相同的写入，保留特定并发、流式或清理契约。
 - 错误和重试：app/RPC 错误码、provider 响应、OAuth 401、SSE 重连、Telegram 轮询、scheduler 诊断各有事件语义。按错误所属边界治理。
 - 已落地的归一：`bootstrap` 组装工厂、`app.NewSessionService` 状态恢复、`app.PublishArtifact` 跨库发布、注册表 profile 启用列表及统一 runner 审批。治理项见[任务池](README.md#优化任务池)。
+
+
+## 本轮后的依赖变化
+
+- `cliapp` 改为依赖 `daemon/instance`，`daemon` 也使用该通道锁的所有者；`daemon/instance` 和 `scheduler` 共用 `filelock`。
+- `artifact`、`connector`、`kb`、`library`、`scheduler`、`telegram` 和 `workspace` 共用 `atomicfile` 写入完整的私有快照。
+- `app` 去除对 `proactive` 的依赖，直接入口是 `cliapp` 与 `daemon`；JSON-RPC 仅依赖 `app` 处理会话业务输入。
+- `internal/architecture` 是 CI 执行的生产源码约束测试，检查组装根依赖、proactive 调用关系、JSON-RPC 输入归属和 flock 所有权。

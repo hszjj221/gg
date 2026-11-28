@@ -32,6 +32,9 @@ func TestPackageImportBoundaries(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if packageDir == "internal/transport/jsonrpc" && importPath == module+"internal/config" {
+				t.Errorf("%s:%d imports %s, session inputs belong to the application", path, fset.Position(spec.Pos()).Line, importPath)
+			}
 			if callers, restricted := allowed[importPath]; restricted && !slices.Contains(callers, packageDir) {
 				t.Errorf("%s:%d imports %s, allowed callers: %s", path, fset.Position(spec.Pos()).Line, importPath, strings.Join(callers, ", "))
 			}

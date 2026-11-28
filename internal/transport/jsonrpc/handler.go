@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/hszjj221/gg/internal/app"
-	"github.com/hszjj221/gg/internal/config"
 )
 
 const Version = "2.0"
@@ -131,13 +130,7 @@ func (h *Handler) call(ctx context.Context, method string, raw json.RawMessage) 
 		if err := decodeParams(raw, &params); err != nil {
 			return nil, err
 		}
-		profile := strings.TrimSpace(params.Profile)
-		if profile != "" {
-			if _, err := config.ParseProfile(profile); err != nil {
-				return nil, invalidParams(err.Error())
-			}
-		}
-		return h.rt.CreateSessionInWorkspaceWithProfile(params.Name, "", profile)
+		return h.rt.CreateSessionInWorkspaceWithProfile(params.Name, "", strings.TrimSpace(params.Profile))
 	case "session.open", "session.get":
 		var params sessionParams
 		if err := decodeParams(raw, &params); err != nil {
@@ -335,6 +328,9 @@ func ErrorFrom(err error) *Error {
 	var appErr *app.AppError
 	if !errors.As(err, &appErr) {
 		return &Error{Code: -32000, Message: err.Error()}
+	}
+	if appErr.Code == app.ErrorInvalidProfile {
+		return invalidParams(appErr.Error())
 	}
 	numeric := map[app.ErrorCode]int{
 		app.ErrorSessionNotFound:     -32001,
