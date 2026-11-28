@@ -130,6 +130,17 @@ func Run(ctx context.Context, argv []string, options Options) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	// Validate HTTP configuration before preparing workspace or runtime state.
+	if httpAddress != "" {
+		if token == "" {
+			fmt.Fprintln(stderr, "--token is required in HTTP mode")
+			return 2
+		}
+		if !allowRemote && !isLoopbackAddress(httpAddress) {
+			fmt.Fprintln(stderr, "HTTP address must be loopback unless --allow-remote is set")
+			return 2
+		}
+	}
 	// P2 workspace: the process working directory is auto-registered as the
 	// "default" workspace on first run after upgrade, and the runtime
 	// partitions sessions, skills, and provider health per workspace.
@@ -183,17 +194,6 @@ func Run(ctx context.Context, argv []string, options Options) int {
 		}
 		cleanupPid()
 	}()
-	// Validate HTTP configuration before any background work is launched.
-	if httpAddress != "" {
-		if token == "" {
-			fmt.Fprintln(stderr, "--token is required in HTTP mode")
-			return 2
-		}
-		if !allowRemote && !isLoopbackAddress(httpAddress) {
-			fmt.Fprintln(stderr, "HTTP address must be loopback unless --allow-remote is set")
-			return 2
-		}
-	}
 	rpc := jsonrpc.NewHandlerWithContext(ctx, rt)
 	// The pidfile lock is the single-instance guard, so its outcome is
 	// fail-closed: a second full daemon is refused, and any failure to

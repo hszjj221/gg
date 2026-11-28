@@ -141,7 +141,7 @@ func TestWatchStdinEOFWaitsForEOF(t *testing.T) {
 	}
 }
 
-func TestRunRejectsInvalidHTTPConfigBeforeAcquiringInstanceLock(t *testing.T) {
+func TestRunRejectsInvalidHTTPConfigBeforePreparingState(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		args []string
@@ -158,8 +158,8 @@ func TestRunRejectsInvalidHTTPConfigBeforeAcquiringInstanceLock(t *testing.T) {
 			if code != 2 || !strings.Contains(stderr.String(), tc.want) {
 				t.Fatalf("Run = %d, stderr = %q; want exit 2 containing %q", code, stderr.String(), tc.want)
 			}
-			if _, err := os.Stat(filepath.Join(home, ".gg", "ggd.pid")); !os.IsNotExist(err) {
-				t.Fatalf("invalid HTTP config reached the instance lock: %v", err)
+			if _, err := os.Stat(filepath.Join(home, ".gg")); !os.IsNotExist(err) {
+				t.Fatalf("invalid HTTP config prepared daemon state: %v", err)
 			}
 		})
 	}
