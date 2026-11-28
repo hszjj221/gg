@@ -197,26 +197,34 @@ func TestAddRecordsActualBytes(t *testing.T) {
 	}
 }
 
-func TestConcurrentAdd(t *testing.T) {
-	s := openTestStore(t)
+func TestConcurrentOpenAndAdd(t *testing.T) {
+	dir := t.TempDir()
+	start := make(chan struct{})
 	const n = 8
 	var wg sync.WaitGroup
 	errs := make(chan error, n)
 	names := make(chan string, n)
 	for i := 0; i < n; i++ {
 		wg.Add(1)
-		go func(i int) {
+		src := writeSrc(t, "same.md", "content")
+		go func() {
 			defer wg.Done()
-			src := writeSrc(t, "same.md", "content")
-			e, err := s.Add(src, "", SourceUpload)
+			<-start
+			store, err := Open(dir)
+			if err != nil {
+				errs <- err
+				return
+			}
+			e, err := store.Add(src, "", SourceUpload)
 			if err != nil {
 				errs <- err
 				return
 			}
 			names <- e.Name
 			errs <- nil
-		}(i)
+		}()
 	}
+	close(start)
 	wg.Wait()
 	close(errs)
 	close(names)
@@ -232,11 +240,106 @@ func TestConcurrentAdd(t *testing.T) {
 		}
 		seen[name] = true
 	}
-	entries, err := s.List()
+	store, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := store.List()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(entries) != n {
 		t.Fatalf("entries = %d, want %d (lost update)", len(entries), n)
+	}
+}
+
+func TestOpenRequiresLibraryLockToCreateIndex(t *testing.T) {
+	dir := t.TempDir()
+	store := &Store{dir: dir}
+	if err := os.Mkdir(store.lockPath(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(dir); err == nil {
+		t.Fatal("created a missing index without acquiring the library lock")
+	}
+	if _, err := os.Stat(store.indexPath()); !os.IsNotExist(err) {
+		t.Fatalf("index appeared despite unavailable lock: %v", err)
+	}
+}
+
+func TestAddRejectsLibraryLockName(t *testing.T) {
+	store := openTestStore(t)
+	path := writeSrc(t, "notes.md", "upload")
+	for _, name := range []string{"library.lock", "LIBRARY.LOCK"} {
+		if _, err := store.Add(path, name, SourceUpload); err == nil {
+			t.Errorf("upload used the lock name %q", name)
+		}
+		if _, err := store.AddBytes(name, []byte("upload"), "artifact:fixture"); err == nil {
+			t.Errorf("artifact used the lock name %q", name)
+		}
+	}
+}
+
+func TestRemoveLegacyReservedEntryKeepsLibraryMetadata(t *testing.T) {
+	for _, name := range []string{"library.lock", "index.json", "./library.lock"} {
+		t.Run(name, func(t *testing.T) {
+			store := openTestStore(t)
+			if err := store.withLock(func() error {
+				return store.writeIndex([]*Entry{{ID: "legacy", Name: name}})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			lockInfo, err := os.Stat(store.lockPath())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if name != filepath.Base(name) {
+				if _, _, err := store.Resolve("legacy"); !errors.Is(err, ErrNotFound) {
+					t.Fatalf("resolve accepted invalid stored file name %q: %v", name, err)
+				}
+			}
+			if err := store.Remove("legacy"); err != nil {
+				t.Fatal(err)
+			}
+			nextLock, err := os.Stat(store.lockPath())
+			if err != nil || !os.SameFile(lockInfo, nextLock) {
+				t.Fatalf("library lock changed after removal: %v", err)
+			}
+			entries, err := store.List()
+			if err != nil || len(entries) != 0 {
+				t.Fatalf("library after legacy removal = %+v, %v", entries, err)
+			}
+		})
+	}
+}
+
+func TestRemoveLegacyCaseVariantDistinguishesMetadataFromPayload(t *testing.T) {
+	store := openTestStore(t)
+	const name = "LIBRARY.LOCK"
+	path := filepath.Join(store.Dir(), name)
+	_, err := os.Lstat(path)
+	separate := os.IsNotExist(err)
+	if err != nil && !separate {
+		t.Fatal(err)
+	}
+	if separate {
+		if err := os.WriteFile(path, []byte("legacy payload"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.withLock(func() error {
+		return store.writeIndex([]*Entry{{ID: "legacy", Name: name}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Remove("legacy"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = os.Lstat(path)
+	if separate && !os.IsNotExist(err) {
+		t.Fatalf("legacy payload should be gone: %v", err)
+	}
+	if !separate && err != nil {
+		t.Fatalf("metadata alias must remain usable: %v", err)
 	}
 }

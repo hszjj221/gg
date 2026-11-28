@@ -56,7 +56,15 @@ func Open(dir string) (*Store, error) {
 	_ = os.Chmod(dir, 0o700) // best-effort
 	s := &Store{dir: dir}
 	if _, err := os.Stat(s.indexPath()); os.IsNotExist(err) {
-		if err := s.writeIndex(nil); err != nil {
+		if err := s.withLock(func() error {
+			// Another opener or writer may have published the index while
+			// this caller was waiting for the lock.
+			_, err := os.Stat(s.indexPath())
+			if os.IsNotExist(err) {
+				return s.writeIndex(nil)
+			}
+			return err
+		}); err != nil {
 			return nil, err
 		}
 	}
@@ -66,14 +74,43 @@ func Open(dir string) (*Store, error) {
 // Dir returns the store root.
 func (s *Store) Dir() string { return s.dir }
 
-func (s *Store) indexPath() string { return filepath.Join(s.dir, "index.json") }
+const (
+	indexFileName = "index.json"
+	lockFileName  = "library.lock"
+)
 
-func (s *Store) lockPath() string { return filepath.Join(s.dir, "library.lock") }
+func (s *Store) indexPath() string { return filepath.Join(s.dir, indexFileName) }
 
-// indexFileName is the store's own metadata file; it must never be taken as
-// a library entry name, or an upload would overwrite the index and a later
-// remove would delete it.
-const indexFileName = "index.json"
+func (s *Store) lockPath() string { return filepath.Join(s.dir, lockFileName) }
+
+func reservedFile(name string) (canonical, purpose string) {
+	switch {
+	case strings.EqualFold(name, indexFileName):
+		return indexFileName, "library index"
+	case strings.EqualFold(name, lockFileName):
+		return lockFileName, "library lock"
+	default:
+		return "", ""
+	}
+}
+
+// A case variant may name a legacy payload on a case-sensitive filesystem.
+// Remove it only when its identity is known to differ from the metadata file.
+func (s *Store) isMetadataFile(name string) bool {
+	canonical, _ := reservedFile(name)
+	if canonical == "" {
+		return false
+	}
+	if canonical == name {
+		return true
+	}
+	meta, err := os.Lstat(filepath.Join(s.dir, canonical))
+	if err != nil {
+		return true
+	}
+	entry, err := os.Lstat(filepath.Join(s.dir, name))
+	return err != nil || os.SameFile(meta, entry)
+}
 
 // withLock serializes read-modify-write cycles across processes so two
 // concurrent adds cannot reserve the same name or drop each other's index
@@ -158,15 +195,19 @@ func (s *Store) AddBytes(name string, content []byte, source string) (*Entry, er
 	return out, err
 }
 
+func validEntryName(name string) bool {
+	return name != "." && filepath.IsLocal(name) && name == filepath.Base(name) && strings.TrimSpace(name) != ""
+}
+
 // reserveName sanitizes name (falling back to the source base name) and
 // dedupes collisions.
 func (s *Store) reserveName(entries []*Entry, name string) (string, error) {
 	name = filepath.Base(name) // never allow directories
-	if name == "" || name == "." || strings.TrimSpace(name) == "" {
+	if !validEntryName(name) {
 		return "", fmt.Errorf("invalid library name")
 	}
-	if strings.EqualFold(name, indexFileName) {
-		return "", fmt.Errorf("library: %q is reserved for the library index", name)
+	if _, purpose := reservedFile(name); purpose != "" {
+		return "", fmt.Errorf("library: %q is reserved for the %s", name, purpose)
 	}
 	return dedupeName(entries, name), nil
 }
@@ -216,7 +257,7 @@ func (s *Store) Resolve(idOrName string) (*Entry, string, error) {
 			return err
 		}
 		entry = findEntry(entries, idOrName)
-		if entry == nil {
+		if entry == nil || !validEntryName(entry.Name) {
 			return fmt.Errorf("%w: %q", ErrNotFound, idOrName)
 		}
 		path = filepath.Join(s.dir, entry.Name)
@@ -247,8 +288,11 @@ func (s *Store) Remove(idOrName string) error {
 		if err := s.writeIndex(keep); err != nil {
 			return err
 		}
-		// The file may already be gone; the index is the source of truth.
-		_ = os.Remove(filepath.Join(s.dir, removed.Name))
+		// A legacy entry may have the name of a metadata file. Remove its
+		// index record, leaving the store's own files in place.
+		if validEntryName(removed.Name) && !s.isMetadataFile(removed.Name) {
+			_ = os.Remove(filepath.Join(s.dir, removed.Name))
+		}
 		return nil
 	})
 }
