@@ -104,11 +104,18 @@ func Start(ctx context.Context) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
+	s := &Session{profileDir: profileDir, pending: map[int64]chan cdpResult{}}
+	ready := false
+	defer func() {
+		if !ready {
+			_ = s.Close()
+		}
+	}()
 	stderr, err := os.Create(filepath.Join(profileDir, "stderr.log"))
 	if err != nil {
-		os.RemoveAll(profileDir)
 		return nil, err
 	}
+	defer stderr.Close()
 	args := []string{
 		"--headless=new",
 		"--disable-gpu",
@@ -125,38 +132,28 @@ func Start(ctx context.Context) (*Session, error) {
 	}
 	// Detached from ctx: killing the browser is Close's job, not the
 	// caller's context cancellation.
-	cmd := exec.Command(bin, args...)
-	cmd.Stderr = stderr
-	if err := cmd.Start(); err != nil {
-		stderr.Close()
-		os.RemoveAll(profileDir)
+	s.cmd = exec.Command(bin, args...)
+	s.cmd.Stderr = stderr
+	if err := s.cmd.Start(); err != nil {
 		return nil, fmt.Errorf("browser: launch chromium: %w", err)
 	}
-	wsURL, derr := waitForDevTools(ctx, stderr)
-	if derr != nil {
-		cmd.Process.Kill()
-		stderr.Close()
-		os.RemoveAll(profileDir)
-		return nil, derr
-	}
-	conn, err := ws.Dial(wsURL, 10*time.Second)
+	wsURL, err := waitForDevTools(ctx, stderr)
 	if err != nil {
-		cmd.Process.Kill()
-		stderr.Close()
-		os.RemoveAll(profileDir)
+		return nil, err
+	}
+	s.ws, err = ws.Dial(wsURL, 10*time.Second)
+	if err != nil {
 		return nil, fmt.Errorf("browser: dial CDP: %w", err)
 	}
-	s := &Session{cmd: cmd, ws: conn, profileDir: profileDir, pending: map[int64]chan cdpResult{}}
 	go s.readLoop()
 	// Enable the domains we use.
 	if _, err := s.call(ctx, "Page.enable", nil); err != nil {
-		s.Close()
 		return nil, err
 	}
 	if _, err := s.call(ctx, "Runtime.enable", nil); err != nil {
-		s.Close()
 		return nil, err
 	}
+	ready = true
 	return s, nil
 }
 
@@ -438,13 +435,15 @@ func (s *Session) Close() error {
 	s.closed = true
 	s.mu.Unlock()
 	s.failAll(fmt.Errorf("browser: session closed"))
-	_ = s.ws.Close()
+	if s.ws != nil {
+		_ = s.ws.Close()
+	}
 	if s.cmd != nil && s.cmd.Process != nil {
 		_ = s.cmd.Process.Kill()
-		_, _ = s.cmd.Process.Wait()
+		_ = s.cmd.Wait()
 	}
 	if s.profileDir != "" {
-		os.RemoveAll(s.profileDir)
+		_ = os.RemoveAll(s.profileDir)
 	}
 	return nil
 }

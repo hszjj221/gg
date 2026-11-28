@@ -19,8 +19,8 @@ gg 通过 **Chrome DevTools Protocol (CDP)** 驱动本地 headless Chromium。
 
 Chromium 以 `--headless=new --remote-debugging-port=0` 启动（默认保留
 sandbox；仅当 `GG_BROWSER_NO_SANDBOX=1` 时禁用，用于容器等内核不支持
-sandbox 的环境）。每个会话（Service）复用一个 session（懒启动），
-会话间互不干扰；进程与临时 profile 随 session 关闭而清理。
+sandbox 的环境）。每段对话按需启动自己的浏览器，并在多个轮次间复用。
+初始化失败或浏览器会话关闭时，gg 终止并回收 Chromium，删除临时 profile。
 
 ## 安全边界
 

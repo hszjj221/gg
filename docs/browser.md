@@ -15,7 +15,7 @@ Form filling, clicking, and other write operations come in a later phase and wil
 
 A local Chromium is required: probed in order `chromium`, `chromium-browser`, `google-chrome`, `google-chrome-stable` (on macOS, Chrome/Chromium under `/Applications`), or specify the binary path directly with `GG_CHROMIUM`. When none is found the tools return an explicit error instead of failing silently.
 
-Chromium starts with `--headless=new --remote-debugging-port=0` (sandbox kept by default; disabled only with `GG_BROWSER_NO_SANDBOX=1`, for environments like containers whose kernels don't support sandboxing). One browser session is shared per session (Service), started lazily, and sessions never interfere with each other; the process and temporary profile are cleaned up when the session closes.
+Chromium starts with `--headless=new --remote-debugging-port=0` (sandbox kept by default; disabled only with `GG_BROWSER_NO_SANDBOX=1`, for environments like containers whose kernels don't support sandboxing). Each conversation starts its own browser lazily and reuses it across turns. gg stops and reaps Chromium and removes its temporary profile when initialization fails or the browser session closes.
 
 ## Security boundaries
 
