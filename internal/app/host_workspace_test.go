@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hszjj221/gg/internal/agent"
 	"github.com/hszjj221/gg/internal/config"
@@ -233,11 +234,11 @@ func TestRuntimeBackfillsLegacySession(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The workspace ID must be backfilled into the file header itself.
-	reopened, _, err := repo.OpenForCWD(wsA.Root, loaded.Header.ID, false)
+	reopened, err := repo.OpenForCWD(wsA.Root, loaded.Header.ID, session.OpenByID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(reopened.Path())
+	data, err := os.ReadFile(reopened.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,11 +437,64 @@ func TestOpenSessionAnywhereSkipsCorruptWorkspace(t *testing.T) {
 	// A fresh runtime (nothing cached in memory) must still reach the
 	// session in ws-b.
 	rt2 := newRuntime()
-	st, svc, err := rt2.openSessionAnywhere(snapB.SessionID)
+	st, svc, err := rt2.service(snapB.SessionID)
 	if err != nil {
-		t.Fatalf("openSessionAnywhere with corrupt ws-a: %v", err)
+		t.Fatalf("open session with corrupt ws-a: %v", err)
 	}
 	if st.ws.ID != wsB.ID || svc.cfg.CWD != wsB.Root {
 		t.Fatalf("resolved to workspace %q root %q, want ws-b", st.ws.ID, svc.cfg.CWD)
+	}
+}
+
+func TestRuntimeCanReadSessionDuringExternalTurn(t *testing.T) {
+	rt, ws, _, repo := twoWorkspaceRuntime(t)
+	t.Cleanup(func() { _ = rt.Close(context.Background()) })
+	writer, loaded, err := repo.Create(ws.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := writer.AcquireTurnLease()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if err := writer.AppendName("externally active"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.AppendMessage(agent.Message{Role: agent.RoleUser, Content: "first"}); err != nil {
+		t.Fatal(err)
+	}
+
+	id := loaded.Header.ID
+	start := time.Now()
+	got, err := rt.OpenSession(id)
+	if err != nil || time.Since(start) > 2*time.Second {
+		t.Fatalf("opening active session took %v and returned %v", time.Since(start), err)
+	}
+	if got.SessionName != "externally active" || len(got.Messages) != 1 || len(got.TreeItems) != 1 {
+		t.Fatalf("cold snapshot = %+v", got)
+	}
+	if status, err := rt.ActiveRun(id); status != nil || err != nil {
+		t.Fatalf("external turn should have no local run: status=%v error=%v", status, err)
+	}
+	if err := writer.AppendMessage(agent.Message{Role: agent.RoleAssistant, Content: "second"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = rt.Snapshot(id)
+	if err != nil || len(got.Messages) != 2 || got.Messages[1].Content != "second" {
+		t.Fatalf("active snapshot failed to observe a later commit: %+v, %v", got, err)
+	}
+	onDisk, err := session.Load(writer.Path())
+	if err != nil || onDisk.Header.WorkspaceID != "" {
+		t.Fatalf("busy read changed the workspace binding: %+v, %v", onDisk.Header, err)
+	}
+
+	release()
+	if _, err := rt.OpenSession(id); err != nil {
+		t.Fatal(err)
+	}
+	onDisk, err = session.Load(writer.Path())
+	if err != nil || onDisk.Header.WorkspaceID != ws.ID {
+		t.Fatalf("normal open after release did not backfill the workspace: %+v, %v", onDisk.Header, err)
 	}
 }

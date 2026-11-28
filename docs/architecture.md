@@ -139,7 +139,7 @@ Long-running daemon services (the job scheduler, the Telegram bot) run as
 - `run.active` and `run.get` expose reconnect-safe run state, including the retained sequence window and pending approvals. On reload, Web and Electron clients reopen the last selected session and reattach to its active run.
 - Tool approval is asynchronous: an `approval_requested` event pauses the tool, and `run.approve` resolves it. Cancellation and steering use the same run/session boundary.
 - Fork and clone create independent services and stores. Checkout writes a `head` entry so the selected tree position survives a restart even if no new message is sent.
-- JSONL writes use a short-lived cross-process lease plus optimistic head validation. A stale CLI or daemon receives `session_conflict` instead of silently interleaving branches.
+- JSONL mutations use a cross-process writer lease and optimistic head validation. A turn keeps the lease for its lifetime. When another process holds it, `session.open` and `session.get` can read the committed journal without caching an executable conversation. Only an open that acquires the lease can repair the tail or migrate the journal. `run.active` reports only runs hosted by this daemon.
 
 ## Public JSON-RPC surface
 

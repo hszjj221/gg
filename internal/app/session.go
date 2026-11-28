@@ -174,7 +174,10 @@ func treeItems(store *session.Store) []TreeItem {
 	if store == nil {
 		return []TreeItem{}
 	}
-	entries := store.TreeEntries()
+	return projectTreeItems(store.TreeEntries())
+}
+
+func projectTreeItems(entries []session.TreeEntry) []TreeItem {
 	items := make([]TreeItem, 0, len(entries))
 	for _, entry := range entries {
 		text := agent.MessageText(entry.Message)

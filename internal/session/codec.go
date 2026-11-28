@@ -69,12 +69,7 @@ func Load(path string) (Loaded, error) {
 		loaded.Header.Version = CurrentVersion
 		loaded.migrated = true
 	}
-	var leaf *string
-	if len(loaded.records) > 0 {
-		id := loaded.records[len(loaded.records)-1].id()
-		leaf = &id
-	}
-	if err := populateLoaded(&loaded, leaf); err != nil {
+	if err := populateLoaded(&loaded, lastRecordID(loaded.records)); err != nil {
 		return Loaded{}, err
 	}
 	return loaded, nil

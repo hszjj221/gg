@@ -13,6 +13,20 @@ func (s *Store) TreeEntries() []TreeEntry {
 	return projectTree(s.records, s.lastID)
 }
 
+// TreeEntries projects the tree for this loaded journal without needing a
+// writer or a live Store.
+func (l Loaded) TreeEntries() []TreeEntry {
+	return projectTree(l.records, lastRecordID(l.records))
+}
+
+func lastRecordID(records []entryRecord) *string {
+	if len(records) == 0 {
+		return nil
+	}
+	id := records[len(records)-1].id()
+	return &id
+}
+
 func populateLoaded(loaded *Loaded, leaf *string) error {
 	if err := validateRecords(loaded.records); err != nil {
 		return err

@@ -61,6 +61,15 @@ func NewService(options Options) *Service {
 // NewSessionService restores persisted state once for CLI, daemon and forks.
 // A non-empty selectionOverride keeps the caller's explicit model selection.
 func NewSessionService(options Options, store *session.Store, loaded session.Loaded, selectionOverride string) (*Service, error) {
+	options, err := restoreSessionOptions(options, loaded, selectionOverride)
+	if err != nil {
+		return nil, err
+	}
+	options.Store = store
+	return NewService(options), nil
+}
+
+func restoreSessionOptions(options Options, loaded session.Loaded, selectionOverride string) (Options, error) {
 	selection := selectionOverride
 	if selection == "" && loaded.LastModel != nil {
 		selection = loaded.LastModel.Selection
@@ -68,19 +77,18 @@ func NewSessionService(options Options, store *session.Store, loaded session.Loa
 	if (selectionOverride == "" && loaded.LastModel != nil) || (selection != "" && selection != options.Config.Selection) {
 		cfg, err := options.Config.WithSelection(selection)
 		if err != nil {
-			return nil, err
+			return Options{}, err
 		}
 		options.Config = cfg
 	}
 	if loaded.LastSummary != nil {
 		through := loaded.LastSummary.ThroughMessageCount
 		if through < 0 || through > len(loaded.Messages) {
-			return nil, fmt.Errorf("summary position %d is outside loaded history of %d messages", through, len(loaded.Messages))
+			return Options{}, fmt.Errorf("summary position %d is outside loaded history of %d messages", through, len(loaded.Messages))
 		}
 	}
-	options.Store = store
 	options.History = loaded.Messages
 	options.Summary = loaded.LastSummary
 	options.ModelRecorded = loaded.LastModel != nil && loaded.LastModel.Selection == options.Config.Selection
-	return NewService(options), nil
+	return options, nil
 }

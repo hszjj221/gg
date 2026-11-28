@@ -23,7 +23,7 @@ func TestCorruptNeighborDoesNotBlockHealthySession(t *testing.T) {
 	if err = os.WriteFile(broken, []byte("not-json\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, got, err := repo.OpenForCWD(cwd, loaded.Header.ID, false); err != nil || got.Header.ID != loaded.Header.ID {
+	if got, err := repo.OpenForCWD(cwd, loaded.Header.ID, OpenByID); err != nil || got.Loaded.Header.ID != loaded.Header.ID {
 		t.Fatalf("healthy open failed: %v", err)
 	}
 	infos, err := repo.List(cwd)

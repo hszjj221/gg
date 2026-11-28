@@ -14,9 +14,27 @@ import (
 type Repository interface {
 	Create(cwd string) (*Store, Loaded, error)
 	OpenPath(path, cwd string) (*Store, Loaded, error)
-	OpenForCWD(cwd, target string, allowPath bool) (*Store, Loaded, error)
+	OpenForCWD(cwd, target string, mode OpenMode) (Opened, error)
 	OpenLatest(cwd string) (*Store, Loaded, error)
 	List(cwd string) ([]Info, error)
+}
+
+// OpenMode specifies how a session reference may be resolved and whether a
+// read may use the journal as-is while another process is writing.
+type OpenMode uint8
+
+const (
+	OpenByID OpenMode = iota
+	OpenAllowPath
+	ObserveByID
+)
+
+// Opened carries the on-disk state of a session. Store is nil when observation
+// fell back to a read because another process owns the writer lease.
+type Opened struct {
+	Path   string
+	Loaded Loaded
+	Store  *Store
 }
 
 type FileRepository struct {
@@ -37,33 +55,44 @@ func (r *FileRepository) OpenPath(path, cwd string) (*Store, Loaded, error) {
 }
 
 func openRepositoryPath(path, cwd string, managedParent bool) (*Store, Loaded, error) {
-	store, err := newStore(path, cwd, managedParent)
+	store, err := newStore(path, cwd, managedParent, acquireWriterLock)
 	if err != nil {
 		return nil, Loaded{}, err
 	}
 	return store, store.State(), nil
 }
 
-func (r *FileRepository) OpenForCWD(cwd, target string, allowPath bool) (*Store, Loaded, error) {
+func (r *FileRepository) OpenForCWD(cwd, target string, mode OpenMode) (Opened, error) {
 	explicitPath := looksLikePath(strings.TrimSpace(target))
-	if !allowPath && explicitPath {
-		return nil, Loaded{}, fmt.Errorf("session must be addressed by id")
+	if mode != OpenAllowPath && explicitPath {
+		return Opened{}, fmt.Errorf("session must be addressed by id")
 	}
 	path, err := FindForCWD(r.root, cwd, target)
 	if err != nil {
 		if !errors.Is(err, ErrNotFound) {
-			return nil, Loaded{}, err
+			return Opened{}, err
 		}
-		// Upgrade fallback: sessions written before directory keys were
-		// canonicalized (raw CWD spellings like "." or symlinked paths)
-		// live outside the canonical directory.
+		// Upgrade fallback: older working-directory spellings can have
+		// their own directory key outside the canonical directory.
 		anywhere, ferr := FindSessionAnywhere(r.root, target)
 		if ferr != nil {
-			return nil, Loaded{}, err
+			return Opened{}, err
 		}
 		path = anywhere
 	}
-	return openRepositoryPath(path, cwd, !explicitPath)
+	lock := acquireWriterLock
+	if mode == ObserveByID {
+		lock = tryAcquireWriterLock
+	}
+	store, err := newStore(path, cwd, !explicitPath, lock)
+	if mode == ObserveByID && errors.Is(err, ErrLocked) {
+		loaded, err := Load(path)
+		return Opened{Path: path, Loaded: loaded}, err
+	}
+	if err != nil {
+		return Opened{}, err
+	}
+	return Opened{Path: path, Store: store, Loaded: store.State()}, nil
 }
 
 func (r *FileRepository) OpenLatest(cwd string) (*Store, Loaded, error) {

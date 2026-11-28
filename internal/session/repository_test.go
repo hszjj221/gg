@@ -1,10 +1,13 @@
 package session
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/hszjj221/gg/internal/agent"
 )
 
 func TestFileRepositoryUsesIDsAtApplicationBoundary(t *testing.T) {
@@ -18,14 +21,14 @@ func TestFileRepositoryUsesIDsAtApplicationBoundary(t *testing.T) {
 	if loaded.Header.ID == "" || store.Path() == "" {
 		t.Fatalf("created session is incomplete: store=%+v loaded=%+v", store, loaded)
 	}
-	opened, reopened, err := repository.OpenForCWD(cwd, loaded.Header.ID, false)
+	opened, err := repository.OpenForCWD(cwd, loaded.Header.ID, OpenByID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if opened.Path() != store.Path() || reopened.Header.ID != loaded.Header.ID {
-		t.Fatalf("opened wrong session: path=%q header=%+v", opened.Path(), reopened.Header)
+	if opened.Path != store.Path() || opened.Loaded.Header.ID != loaded.Header.ID {
+		t.Fatalf("opened wrong session: path=%q header=%+v", opened.Path, opened.Loaded.Header)
 	}
-	if _, _, err := repository.OpenForCWD(cwd, store.Path(), false); err == nil {
+	if _, err := repository.OpenForCWD(cwd, store.Path(), OpenByID); err == nil {
 		t.Fatal("repository accepted a path at the ID-only boundary")
 	}
 }
@@ -46,7 +49,10 @@ func TestRepositoryTightensManagedSessionDirectory(t *testing.T) {
 		open func() (*Store, Loaded, error)
 	}{
 		{"create", func() (*Store, Loaded, error) { return repo.Create(cwd) }},
-		{"by ID", func() (*Store, Loaded, error) { return repo.OpenForCWD(cwd, sessionID, false) }},
+		{"by ID", func() (*Store, Loaded, error) {
+			opened, err := repo.OpenForCWD(cwd, sessionID, OpenByID)
+			return opened.Store, opened.Loaded, err
+		}},
 		{"latest", func() (*Store, Loaded, error) { return repo.OpenLatest(cwd) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -64,5 +70,59 @@ func TestRepositoryTightensManagedSessionDirectory(t *testing.T) {
 				t.Fatalf("managed directory mode = %04o, want 0700", info.Mode().Perm())
 			}
 		})
+	}
+}
+
+func TestObserveByIDDoesNotRepairATornTailUnderAnotherLease(t *testing.T) {
+	cwd := t.TempDir()
+	repo := NewFileRepository(t.TempDir())
+	writer, loaded, err := repo.Create(cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := writer.AcquireTurnLease()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if err := writer.AppendMessage(agent.Message{Role: agent.RoleUser, Content: "saved"}); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.OpenFile(writer.Path(), os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fragment := []byte("{\"type\":\"message\"")
+	if _, err := file.Write(fragment); err != nil {
+		_ = file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	observed, err := repo.OpenForCWD(cwd, loaded.Header.ID, ObserveByID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if observed.Store != nil || !observed.Loaded.incompleteTail || len(observed.Loaded.Messages) != 1 {
+		t.Fatalf("busy observation = %+v", observed)
+	}
+	data, err := os.ReadFile(writer.Path())
+	if err != nil || !bytes.HasSuffix(data, fragment) {
+		t.Fatalf("observation changed the on-disk tail: %q, %v", data, err)
+	}
+
+	release()
+	recovered, err := repo.OpenForCWD(cwd, loaded.Header.ID, ObserveByID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered.Store == nil || len(recovered.Loaded.Messages) != 1 {
+		t.Fatalf("observation after lease release = %+v", recovered)
+	}
+	data, err = os.ReadFile(writer.Path())
+	if err != nil || bytes.HasSuffix(data, fragment) {
+		t.Fatalf("normal reopen did not recover the torn tail: %q, %v", data, err)
 	}
 }

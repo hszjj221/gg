@@ -52,22 +52,23 @@ func (s *conversation) snapshotLocked() Snapshot {
 		id, name = s.store.Identity()
 		path = s.store.Path()
 	}
-	summary := ""
-	through := 0
-	if s.summary != nil {
-		summary = s.summary.Summary
-		through = s.summary.ThroughMessageCount
+	snapshot := Snapshot{
+		SessionID:   id,
+		SessionName: name,
+		SessionPath: path,
+		ModelName:   s.cfg.Selection,
+		TreeItems:   treeItems(s.store),
 	}
-	return Snapshot{
-		SessionID:      id,
-		SessionName:    name,
-		SessionPath:    path,
-		ModelName:      s.cfg.Selection,
-		Summary:        summary,
-		SummaryThrough: through,
-		Messages:       append([]agent.Message{}, s.history...),
-		TreeItems:      treeItems(s.store),
+	return snapshot.withHistory(s.history, s.summary)
+}
+
+func (s Snapshot) withHistory(history []agent.Message, summary *session.SummaryEntry) Snapshot {
+	s.Messages = append([]agent.Message{}, history...)
+	if summary != nil {
+		s.Summary = summary.Summary
+		s.SummaryThrough = summary.ThroughMessageCount
 	}
+	return s
 }
 
 func (s *conversation) RenameSession(name string) error {

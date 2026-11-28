@@ -312,19 +312,56 @@ func (w *Runtime) CreateSessionInWorkspaceWithProfile(name, workspaceRef, profil
 }
 
 func (w *Runtime) OpenSession(sessionID string) (Snapshot, error) {
-	_, service, err := w.service(sessionID)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	return service.Snapshot(), nil
+	_, snapshot, err := w.observeSession(sessionID)
+	return snapshot, err
 }
 
 func (w *Runtime) Snapshot(sessionID string) (Snapshot, error) {
-	_, service, err := w.service(sessionID)
-	if err != nil {
-		return Snapshot{}, err
+	return w.OpenSession(sessionID)
+}
+
+func (w *Runtime) observeSession(sessionID string) (*workspaceState, Snapshot, error) {
+	if st, service := w.cachedSession(sessionID); service != nil {
+		return st, service.Snapshot(), nil
 	}
-	return service.Snapshot(), nil
+	opened, err := w.findSession(sessionID, session.ObserveByID)
+	if err != nil {
+		return nil, Snapshot{}, err
+	}
+	if opened.Store != nil {
+		st, service, err := w.addLoaded(opened.Store, opened.Loaded, "")
+		if err == nil {
+			return st, service.Snapshot(), nil
+		}
+		// An external writer can start or finish between open and backfill.
+		// In either case the journal state already loaded is safe to show.
+		if !errors.Is(err, session.ErrLocked) && !errors.Is(err, session.ErrConflict) {
+			return nil, Snapshot{}, err
+		}
+	}
+
+	w.mu.Lock()
+	closed := w.closed
+	w.mu.Unlock()
+	if closed {
+		return nil, Snapshot{}, errorf(ErrorRuntimeClosed, false, "runtime is closed")
+	}
+	loaded := opened.Loaded
+	if _, _, err := w.registry.ResolveForSession(loaded.Header.WorkspaceID, loaded.Header.CWD); err != nil {
+		return nil, Snapshot{}, err
+	}
+	opts, err := restoreSessionOptions(Options{Config: w.cfg}, loaded, "")
+	if err != nil {
+		return nil, Snapshot{}, err
+	}
+	snapshot := Snapshot{
+		SessionID:   loaded.Header.ID,
+		SessionName: sessionName(loaded),
+		SessionPath: opened.Path,
+		ModelName:   opts.Config.Selection,
+		TreeItems:   projectTreeItems(loaded.TreeEntries()),
+	}
+	return nil, snapshot.withHistory(opts.History, opts.Summary), nil
 }
 
 func (w *Runtime) RenameSession(sessionID, name string) (Snapshot, error) {
@@ -433,14 +470,14 @@ func (w *Runtime) serviceInWorkspace(sessionID, workspaceRef string) (*workspace
 				"session %q belongs to workspace %q", sessionID, other.ws.Name)
 		}
 	}
-	store, loaded, err := w.repository.OpenForCWD(ws.Root, sessionID, false)
+	opened, err := w.repository.OpenForCWD(ws.Root, sessionID, session.OpenByID)
 	if err != nil {
 		if errors.Is(err, session.ErrNotFound) {
 			return nil, nil, wrapError(ErrorSessionNotFound, false, err, "session %q not found", sessionID)
 		}
 		return nil, nil, err
 	}
-	resolved, err := w.workspaceForSession(store, loaded)
+	resolved, err := w.workspaceForSession(opened.Store, opened.Loaded)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -448,7 +485,7 @@ func (w *Runtime) serviceInWorkspace(sessionID, workspaceRef string) (*workspace
 		return nil, nil, errorf(ErrorWorkspaceMismatch, false,
 			"session %q belongs to workspace %q", sessionID, resolved.Name)
 	}
-	return w.addLoaded(store, loaded, "")
+	return w.addLoaded(opened.Store, opened.Loaded, "")
 }
 
 func (w *Runtime) WaitRun(ctx context.Context, runID string, afterSequence int64) ([]Event, bool, error) {
@@ -470,9 +507,13 @@ func (w *Runtime) RunStatus(runID string) (RunStatus, error) {
 }
 
 func (w *Runtime) ActiveRun(sessionID string) (*RunStatus, error) {
-	st, _, err := w.service(sessionID)
-	if err != nil {
-		return nil, err
+	st, service := w.cachedSession(sessionID)
+	if service == nil {
+		var err error
+		st, _, err = w.observeSession(sessionID)
+		if err != nil || st == nil {
+			return nil, err
+		}
 	}
 	status, ok := st.manager.ActiveRun(sessionID)
 	if !ok {
@@ -511,22 +552,32 @@ func (w *Runtime) Steer(sessionID, text string, followUp bool) error {
 // session, opening the session in whichever workspace holds it when it is
 // not already open.
 func (w *Runtime) service(sessionID string) (*workspaceState, *Service, error) {
-	for _, st := range w.allStates() {
-		if service, ok := st.manager.Get(sessionID); ok {
-			return st, service, nil
-		}
+	if st, service := w.cachedSession(sessionID); service != nil {
+		return st, service, nil
 	}
-	return w.openSessionAnywhere(sessionID)
+	opened, err := w.findSession(sessionID, session.OpenByID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return w.addLoaded(opened.Store, opened.Loaded, "")
 }
 
-// openSessionAnywhere opens a session by ID in whichever registered
-// workspace holds it, trying workspaces in registration order. Sessions
-// created before workspace bindings existed are backfilled on open.
-func (w *Runtime) openSessionAnywhere(sessionID string) (*workspaceState, *Service, error) {
+func (w *Runtime) cachedSession(sessionID string) (*workspaceState, *Service) {
+	for _, st := range w.allStates() {
+		if service, ok := st.manager.Get(sessionID); ok {
+			return st, service
+		}
+	}
+	return nil, nil
+}
+
+// findSession tries each registered workspace in order with the caller's
+// requested access mode.
+func (w *Runtime) findSession(sessionID string, mode session.OpenMode) (session.Opened, error) {
 	var notFound error
 	var firstErr error
 	for _, ws := range w.registry.List() {
-		store, loaded, err := w.repository.OpenForCWD(ws.Root, sessionID, false)
+		opened, err := w.repository.OpenForCWD(ws.Root, sessionID, mode)
 		if err != nil {
 			if errors.Is(err, session.ErrNotFound) {
 				notFound = err
@@ -543,15 +594,15 @@ func (w *Runtime) openSessionAnywhere(sessionID string) (*workspaceState, *Servi
 			}
 			continue
 		}
-		return w.addLoaded(store, loaded, "")
+		return opened, nil
 	}
 	if firstErr != nil {
-		return nil, nil, firstErr
+		return session.Opened{}, firstErr
 	}
 	if notFound != nil {
-		return nil, nil, wrapError(ErrorSessionNotFound, false, notFound, "session %q not found", sessionID)
+		return session.Opened{}, wrapError(ErrorSessionNotFound, false, notFound, "session %q not found", sessionID)
 	}
-	return nil, nil, errorf(ErrorSessionNotFound, false, "session %q not found", sessionID)
+	return session.Opened{}, errorf(ErrorSessionNotFound, false, "session %q not found", sessionID)
 }
 
 // DegradedProviders returns the union of tool providers that failed their

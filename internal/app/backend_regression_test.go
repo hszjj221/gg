@@ -21,10 +21,10 @@ type reviewBlockingRepository struct {
 	releaseSecond chan struct{}
 }
 
-func (r *reviewBlockingRepository) OpenForCWD(cwd, target string, allow bool) (*session.Store, session.Loaded, error) {
-	s, l, e := r.Repository.OpenForCWD(cwd, target, allow)
-	if e != nil {
-		return s, l, e
+func (r *reviewBlockingRepository) OpenForCWD(cwd, target string, mode session.OpenMode) (session.Opened, error) {
+	opened, err := r.Repository.OpenForCWD(cwd, target, mode)
+	if err != nil {
+		return opened, err
 	}
 	switch r.n.Add(1) {
 	case 1:
@@ -34,7 +34,7 @@ func (r *reviewBlockingRepository) OpenForCWD(cwd, target string, allow bool) (*
 		close(r.secondLoaded)
 		<-r.releaseSecond
 	}
-	return s, l, e
+	return opened, nil
 }
 
 type reviewBlockingProvider struct{ started chan struct{} }

@@ -73,10 +73,10 @@ type Store struct {
 // NewStore opens or creates a session at an explicit path. Existing parent
 // directory permissions belong to the caller.
 func NewStore(path, cwd string) (*Store, error) {
-	return newStore(path, cwd, false)
+	return newStore(path, cwd, false, acquireWriterLock)
 }
 
-func newStore(path, cwd string, managedParent bool) (*Store, error) {
+func newStore(path, cwd string, managedParent bool, lock func(string) (func(), error)) (*Store, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, fmt.Errorf("session path is required")
 	}
@@ -84,17 +84,17 @@ func newStore(path, cwd string, managedParent bool) (*Store, error) {
 	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return nil, err
 	}
+	release, err := lock(path)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	// Upgrade older gg-managed directories, which were created with 0755.
 	if managedParent {
 		if err := os.Chmod(parent, 0o700); err != nil {
 			return nil, err
 		}
 	}
-	release, err := acquireWriterLock(path)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
 
 	info, statErr := os.Stat(path)
 	if statErr != nil && !os.IsNotExist(statErr) {
@@ -130,11 +130,7 @@ func newStore(path, cwd string, managedParent bool) (*Store, error) {
 				return nil, closeErr
 			}
 		}
-		store := &Store{path: path, header: loaded.Header, records: cloneRecords(loaded.records)}
-		if len(store.records) > 0 {
-			last := store.records[len(store.records)-1].id()
-			store.lastID = &last
-		}
+		store := &Store{path: path, header: loaded.Header, records: cloneRecords(loaded.records), lastID: lastRecordID(loaded.records)}
 		store.diskInfo, err = os.Stat(path)
 		if err != nil {
 			return nil, err

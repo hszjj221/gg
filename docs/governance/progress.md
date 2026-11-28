@@ -20,3 +20,5 @@
 - 第七批确立应用与传输的校验边界，消除重复的 profile 与 HTTP 启动校验。应用错误、JSON-RPC 回执、无效启动未取得实例锁均有回归覆盖。make check 与 Windows 交叉编译通过。[ADR-007](decisions.md#adr-007--应用校验-profile传输映射错误)
 
 - 第八批统一任务 timeout 与提示，验证了手动摘要从成功误报变为受 timeout 执行并记录；模型提示原文与时区有回归基线。同时删除 scheduler 审批别名与重复测试，收敛双语说明。改动包 race、文档脚本和生产构建通过。[ADR-008](decisions.md#adr-008--调度定义拥有触发规则agent-拥有无人值守审批)
+
+- 第九批将竞争中的冷会话读取与写入修复分开。回归基线约 10 秒后失败；真实 CLI 子进程持有租约时，HTTP session.open 约 0.8 ms 返回，且 run.active 和后续 session.get 符合预期。全量 make check、内部 race、Windows 交叉编译通过。[ADR-009](decisions.md#adr-009--租约竞争时可观察会话记录)

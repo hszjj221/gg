@@ -577,7 +577,8 @@ func openSession(args cli.Args, cfg config.Config) (*session.Store, session.Load
 	repository := bootstrap.Repository(cfg)
 	switch {
 	case args.Command == cli.CommandResume:
-		return repository.OpenForCWD(cfg.CWD, args.ResumeTarget, true)
+		opened, err := repository.OpenForCWD(cfg.CWD, args.ResumeTarget, session.OpenAllowPath)
+		return opened.Store, opened.Loaded, err
 	case args.Continue || args.Last:
 		return repository.OpenLatest(cfg.CWD)
 	case args.Session != "":

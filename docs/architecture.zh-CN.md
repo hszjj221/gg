@@ -113,7 +113,7 @@ CLI `--profile personal` 设置 `Config.Profile`，选择个人身份、默认 `
 - `run.active` 和 `run.get` 暴露可重连的 run 状态，包括保留的序号窗口和待审批。Web 和 Electron 客户端重载后打开上次选中的会话、重新 attach 到它的 active run。
 - 工具审批是异步的：`approval_requested` 事件暂停工具，`run.approve` 放行。取消和 steering 走同样的 run/session 边界。
 - fork 和 clone 创建独立的 service 和 store。checkout 写一条 `head` 记录，重启后选中的树位置还在，即使没发新消息。
-- JSONL 写用短生命周期的跨进程 lease 加乐观 head 校验。写过期了的 CLI 或 daemon 收到 `session_conflict`，而不是悄悄把分支交错写进同一个文件。
+- JSONL 写入使用跨进程租约和乐观 head 校验。一次 agent 轮次会持有租约直至完成。另一进程持有租约时，`session.open` 和 `session.get` 可读取已落盘的记录，同时避免缓存可执行会话。尾部修复及迁移仍需要自己取得租约；`run.active` 只报告当前 daemon 承载的轮次。
 
 ## 公开 JSON-RPC 接口
 

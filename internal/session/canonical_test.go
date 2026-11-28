@@ -79,11 +79,11 @@ func TestOpenForCWDFallsBackToAnywhere(t *testing.T) {
 	}
 	// A lookup by the canonical spelling misses the canonical directory
 	// but must still find the session through the fallback.
-	opened, loaded, err := repo.OpenForCWD(t.TempDir(), legacy.Header.ID, false)
+	opened, err := repo.OpenForCWD(t.TempDir(), legacy.Header.ID, OpenByID)
 	if err != nil {
 		t.Fatalf("OpenForCWD fallback: %v", err)
 	}
-	if loaded.Header.ID != legacy.Header.ID || opened.Path() != filepath.Join(sessions, "legacy.jsonl") {
-		t.Fatalf("fallback opened wrong session: %q", opened.Path())
+	if opened.Loaded.Header.ID != legacy.Header.ID || opened.Path != filepath.Join(sessions, "legacy.jsonl") {
+		t.Fatalf("fallback opened wrong session: %q", opened.Path)
 	}
 }
