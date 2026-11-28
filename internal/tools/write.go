@@ -108,7 +108,7 @@ func (t WriteTool) Execute(ctx context.Context, raw json.RawMessage) ToolResult 
 		return errorResult(err)
 	}
 	defer unlock()
-	if err := writeFileAtomic(ctx, path, []byte(input.Content)); err != nil {
+	if err := replaceTextFile(ctx, path, []byte(input.Content)); err != nil {
 		return errorResult(err)
 	}
 	return textResult(fmt.Sprintf("wrote %d bytes to %s", len(input.Content), input.Path))

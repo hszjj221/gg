@@ -51,7 +51,7 @@ flowchart LR
 ## 技术方案及兼容边界
 
 - 运行与发布用 Go、React/Vite、Electron 和 VitePress。Linux/macOS 是运行验证目标，Windows 当前只交叉编译；官方 MCP Go SDK 与 cron 为宿主集成依赖。
-- 本地数据沿用 JSON、JSONL、Markdown 和普通文件。JSONL 追加、并发更新下的原子替换和启动时独占创建具有不同契约。
+- 本地数据沿用 JSON、JSONL、Markdown 和普通文件。atomicfile 负责同目录原子替换，数据所有者管理追加、独占创建和跨文件补偿。
 - `filelock` 负责 OS advisory flock，`pidfile` 负责 daemon 独占及存活探测。session 有跨平台 O_EXCL 租约与历史恢复规则，workspace 文本工具还有进程内路径锁。这三种锁覆盖不同对象和生命周期。
 - 核心及传输 DTO 有各自可见范围。外部 HTTP、stdio、Telegram、Google、MCP、Chromium 的重试和取消策略按操作的幂等性验证。
 - README、使用说明和协议文档是对外契约线索。已知偏离与待确认事项见[任务池](backlog.md)。

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+
+	"github.com/hszjj221/gg/internal/atomicfile"
 )
 
 // chatBinding is the persisted per-chat state: which workspace the chat
@@ -96,27 +98,7 @@ func saveChatStoreFile(path string, chats map[string]chatBinding) error {
 	if err != nil {
 		return fmt.Errorf("telegram: encode chat store: %w", err)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "telegram-*.json")
-	if err != nil {
-		return fmt.Errorf("telegram: write chat store: %w", err)
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return fmt.Errorf("telegram: write chat store: %w", err)
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return fmt.Errorf("telegram: write chat store: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
-		return fmt.Errorf("telegram: write chat store: %w", err)
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		os.Remove(tmpName)
+	if err := atomicfile.WriteFile(path, append(data, '\n'), atomicfile.Options{Mode: 0o600}); err != nil {
 		return fmt.Errorf("telegram: write chat store: %w", err)
 	}
 	return nil

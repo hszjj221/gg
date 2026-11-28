@@ -41,7 +41,7 @@ func TestPackageBoundaries(t *testing.T) {
 			return err
 		}
 		owner, _, _ := strings.Cut(strings.TrimPrefix(name, "internal/"), "/")
-		flockImports := map[string]bool{}
+		filesystemImports := map[string]string{}
 		for _, spec := range file.Imports {
 			imported, err := strconv.Unquote(spec.Path.Value)
 			if err != nil {
@@ -53,26 +53,26 @@ func TestPackageBoundaries(t *testing.T) {
 					t.Errorf("%s must not depend on %s", name, imported)
 				}
 			}
-			if imported == "syscall" || imported == "golang.org/x/sys/unix" {
+			if imported == "syscall" || imported == "golang.org/x/sys/unix" || imported == "os" {
 				alias := path.Base(imported)
 				if spec.Name != nil {
 					alias = spec.Name.Name
 				}
-				flockImports[alias] = true
+				filesystemImports[alias] = imported
 			}
 		}
-		if owner == "filelock" || len(flockImports) == 0 {
+		if len(filesystemImports) == 0 {
 			return nil
 		}
 		ast.Inspect(file, func(node ast.Node) bool {
 			switch n := node.(type) {
 			case *ast.SelectorExpr:
-				if pkg, ok := n.X.(*ast.Ident); ok && flockImports[pkg.Name] && n.Sel.Name == "Flock" {
-					t.Errorf("%s must use internal/filelock to take flock locks", fileSet.Position(n.Pos()))
+				if pkg, ok := n.X.(*ast.Ident); ok {
+					checkFilesystemCall(t, fileSet.Position(n.Pos()), owner, filesystemImports[pkg.Name], n.Sel.Name)
 				}
 			case *ast.Ident:
-				if flockImports["."] && n.Name == "Flock" {
-					t.Errorf("%s must use internal/filelock to take flock locks", fileSet.Position(n.Pos()))
+				if dotImport := filesystemImports["."]; dotImport != "" {
+					checkFilesystemCall(t, fileSet.Position(n.Pos()), owner, dotImport, n.Name)
 				}
 			}
 			return true
@@ -80,5 +80,20 @@ func TestPackageBoundaries(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func checkFilesystemCall(t *testing.T, position token.Position, owner, imported, name string) {
+	switch {
+	case name == "Flock" && (imported == "syscall" || imported == "golang.org/x/sys/unix") && owner != "filelock":
+		t.Errorf("%s must use internal/filelock to take flock locks", position)
+	case name == "Rename" && imported == "os" && owner != "atomicfile":
+		switch position.Filename {
+		case "internal/session/lock.go", "internal/memory/store.go":
+			// Moving a stale lock or legacy file is not a file replacement.
+			return
+		default:
+			t.Errorf("%s must use internal/atomicfile for file replacement", position)
+		}
 	}
 }

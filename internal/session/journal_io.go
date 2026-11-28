@@ -2,12 +2,15 @@ package session
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/hszjj221/gg/internal/atomicfile"
 )
 
 func createForkFile(dir string, header Header, records []entryRecord) (string, error) {
@@ -21,7 +24,11 @@ func createForkFile(dir string, header Header, records []entryRecord) (string, e
 		if err != nil {
 			return "", err
 		}
-		if err := writeSession(file, header, records); err != nil {
+		err = writeSession(file, header, records)
+		if err == nil {
+			err = file.Sync()
+		}
+		if err != nil {
 			file.Close()
 			_ = os.Remove(path)
 			return "", err
@@ -36,35 +43,12 @@ func createForkFile(dir string, header Header, records []entryRecord) (string, e
 }
 
 func rewriteSession(path string, header Header, records []entryRecord) error {
-	file, err := os.CreateTemp(filepath.Dir(path), ".session-migrate-*.jsonl")
-	if err != nil {
-		return err
-	}
-	tempPath := file.Name()
-	keep := false
-	defer func() {
-		file.Close()
-		if !keep {
-			_ = os.Remove(tempPath)
-		}
-	}()
-	if err := file.Chmod(0o600); err != nil {
-		return err
-	}
-	if err := writeSession(file, header, records); err != nil {
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tempPath, path); err != nil {
-		return err
-	}
-	keep = true
-	return nil
+	return atomicfile.Replace(context.Background(), path, atomicfile.Options{Mode: 0o600, Sync: true}, func(writer io.Writer) error {
+		return writeSession(writer, header, records)
+	})
 }
 
-func writeSession(file *os.File, header Header, records []entryRecord) error {
+func writeSession(file io.Writer, header Header, records []entryRecord) error {
 	writer := bufio.NewWriter(file)
 	if err := writeJSON(writer, header); err != nil {
 		return err
@@ -74,10 +58,7 @@ func writeSession(file *os.File, header Header, records []entryRecord) error {
 			return err
 		}
 	}
-	if err := writer.Flush(); err != nil {
-		return err
-	}
-	return file.Sync()
+	return writer.Flush()
 }
 
 func writeJSON(writer io.Writer, value any) error {

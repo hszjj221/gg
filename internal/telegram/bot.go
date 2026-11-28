@@ -16,6 +16,7 @@ import (
 
 	"github.com/hszjj221/gg/internal/agent"
 	"github.com/hszjj221/gg/internal/app"
+	"github.com/hszjj221/gg/internal/atomicfile"
 	"github.com/hszjj221/gg/internal/media"
 )
 
@@ -124,21 +125,8 @@ func (b *Bot) saveOffset(offset int64) {
 	b.mu.Lock()
 	b.offset = offset
 	b.mu.Unlock()
-	file, err := os.CreateTemp(filepath.Dir(b.offsetFile), ".offset-*")
-	if err == nil {
-		defer os.Remove(file.Name())
-		_, err = file.WriteString(strconv.FormatInt(offset, 10))
-		if err == nil {
-			err = file.Sync()
-		}
-		closeErr := file.Close()
-		if err == nil {
-			err = closeErr
-		}
-		if err == nil {
-			err = os.Rename(file.Name(), b.offsetFile)
-		}
-	}
+	data := strconv.AppendInt(nil, offset, 10)
+	err := atomicfile.WriteFile(b.offsetFile, data, atomicfile.Options{Mode: 0o600, Sync: true})
 	if err != nil {
 		if b.logger != nil {
 			b.logger.Error("save telegram offset", "error", err)

@@ -4,6 +4,7 @@
 package library
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hszjj221/gg/internal/atomicfile"
 	"github.com/hszjj221/gg/internal/filelock"
 )
 
@@ -121,7 +123,7 @@ func (s *Store) Add(srcPath, name, source string) (*Entry, error) {
 			return err
 		}
 		dst := filepath.Join(s.dir, name)
-		size, err := copyFileAtomic(srcPath, dst)
+		size, err := copyUpload(srcPath, dst)
 		if err != nil {
 			return err
 		}
@@ -147,7 +149,7 @@ func (s *Store) AddBytes(name string, content []byte, source string) (*Entry, er
 		if err != nil {
 			return err
 		}
-		if err := writeFileAtomic(filepath.Join(s.dir, name), content, 0o600); err != nil {
+		if err := atomicfile.WriteFile(filepath.Join(s.dir, name), content, atomicfile.Options{Mode: 0o600}); err != nil {
 			return err
 		}
 		out, err = s.record(entries, name, source, int64(len(content)))
@@ -285,7 +287,7 @@ func (s *Store) writeIndex(entries []*Entry) error {
 	if err != nil {
 		return fmt.Errorf("encode library index: %w", err)
 	}
-	return writeFileAtomic(s.indexPath(), data, 0o600)
+	return atomicfile.WriteFile(s.indexPath(), data, atomicfile.Options{Mode: 0o600})
 }
 
 // ArtifactFileName returns the default library filename for an artifact
@@ -341,65 +343,29 @@ func dedupeName(entries []*Entry, name string) string {
 	}
 }
 
-// copyFileAtomic copies src to dst via a temp file plus rename. The copy is
-// bounded by maxUploadBytes: a file that grows between the pre-copy stat and
-// the copy is rejected instead of exceeding the promised limit. It returns
-// the actual bytes copied so the index never records a stale size.
-func copyFileAtomic(src, dst string) (int64, error) {
+// copyUpload rejects a source that grows beyond the limit during the copy.
+// It returns the actual byte count so the index records the published size.
+func copyUpload(src, dst string) (int64, error) {
 	in, err := os.Open(src)
 	if err != nil {
 		return 0, fmt.Errorf("open source: %w", err)
 	}
 	defer in.Close()
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".tmp-*")
+
+	var n int64
+	err = atomicfile.Replace(context.Background(), dst, atomicfile.Options{Mode: 0o600}, func(w io.Writer) error {
+		var err error
+		n, err = io.Copy(w, io.LimitReader(in, maxUploadBytes+1))
+		if err != nil {
+			return fmt.Errorf("copy file: %w", err)
+		}
+		if n > maxUploadBytes {
+			return fmt.Errorf("file exceeds %d bytes", maxUploadBytes)
+		}
+		return nil
+	})
 	if err != nil {
-		return 0, fmt.Errorf("create temp file: %w", err)
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	n, err := io.Copy(tmp, io.LimitReader(in, maxUploadBytes+1))
-	if err != nil {
-		tmp.Close()
-		return 0, fmt.Errorf("copy file: %w", err)
-	}
-	if n > maxUploadBytes {
-		tmp.Close()
-		return 0, fmt.Errorf("file exceeds %d bytes", maxUploadBytes)
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return 0, fmt.Errorf("chmod temp file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return 0, fmt.Errorf("close temp file: %w", err)
-	}
-	if err := os.Rename(tmpName, dst); err != nil {
-		return 0, fmt.Errorf("rename temp file: %w", err)
+		return 0, err
 	}
 	return n, nil
-}
-
-// writeFileAtomic writes via a temp file plus rename.
-func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
-	if err != nil {
-		return fmt.Errorf("create temp file: %w", err)
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return fmt.Errorf("write temp file: %w", err)
-	}
-	if err := tmp.Chmod(perm); err != nil {
-		tmp.Close()
-		return fmt.Errorf("chmod temp file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close temp file: %w", err)
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return fmt.Errorf("rename temp file: %w", err)
-	}
-	return nil
 }

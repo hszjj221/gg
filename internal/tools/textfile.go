@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/hszjj221/gg/internal/atomicfile"
 )
 
 func readTextRange(ctx context.Context, path string, offset, limit int) (string, error) {
@@ -58,33 +60,18 @@ func readTextRange(ctx context.Context, path string, offset, limit int) (string,
 	return text, nil
 }
 
-// Write in the same directory so rename is atomic and existing permissions survive.
-func writeFileAtomic(ctx context.Context, path string, data []byte) error {
+// replaceTextFile preserves the permission bits of an existing workspace file.
+func replaceTextFile(ctx context.Context, path string, data []byte) error {
 	mode := os.FileMode(0o644)
 	if info, err := os.Stat(path); err == nil {
 		mode = info.Mode().Perm()
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	file, err := os.CreateTemp(filepath.Dir(path), ".gg-write-*")
-	if err != nil {
+	return atomicfile.Replace(ctx, path, atomicfile.Options{Mode: mode}, func(w io.Writer) error {
+		_, err := w.Write(data)
 		return err
-	}
-	defer os.Remove(file.Name())
-	defer file.Close()
-	if _, err := file.Write(data); err != nil {
-		return err
-	}
-	if err := file.Chmod(mode); err != nil {
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return os.Rename(file.Name(), path)
+	})
 }
 
 func normalizeNewlines(text string) string {

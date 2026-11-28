@@ -131,7 +131,7 @@ func (t EditTool) Execute(ctx context.Context, raw json.RawMessage) ToolResult {
 		return errorResult(err)
 	}
 	updated := applyLocatedEdits(original, edits)
-	if err := writeFileAtomic(ctx, path, []byte(updated)); err != nil {
+	if err := replaceTextFile(ctx, path, []byte(updated)); err != nil {
 		return errorResult(err)
 	}
 	return textResult(fmt.Sprintf("applied %d edit(s) to %s", len(edits), input.Path))

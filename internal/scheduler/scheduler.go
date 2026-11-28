@@ -31,9 +31,19 @@ const idlePollInterval = 30 * time.Second
 // summaryLimit caps the stored per-run summary.
 const summaryLimit = 500
 
+// jobStore supplies consistent snapshots and commits for the scheduling
+// loop. A failed Update leaves the prior job state in place.
+type jobStore interface {
+	View(func([]Job) error) error
+	Update(func(*[]Job) error) error
+	ReadRuns(limit int) ([]RunRecord, error)
+	AppendRun(RunRecord) error
+	UpdateRun(id string, fn func(*RunRecord)) error
+}
+
 // Scheduler fires due jobs until ctx is cancelled.
 type Scheduler struct {
-	store *Store
+	store jobStore
 	exec  Executor
 	clock func() time.Time
 

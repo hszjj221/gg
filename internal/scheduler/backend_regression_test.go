@@ -2,8 +2,7 @@ package scheduler
 
 import (
 	"context"
-	"os"
-	"path/filepath"
+	"errors"
 	"testing"
 	"time"
 )
@@ -14,6 +13,24 @@ func (e reviewExecutor) Execute(context.Context, Job) (string, string, error) {
 	e.called <- struct{}{}
 	return "done", "", nil
 }
+
+type failingJobCommit struct {
+	*Store
+	fail bool
+}
+
+func (s *failingJobCommit) Update(fn func(*[]Job) error) error {
+	return s.Store.Update(func(jobs *[]Job) error {
+		if err := fn(jobs); err != nil {
+			return err
+		}
+		if s.fail {
+			return errors.New("job commit failed")
+		}
+		return nil
+	})
+}
+
 func TestFailedSaveReleasesRunningClaim(t *testing.T) {
 	store, err := Open(t.TempDir())
 	if err != nil {
@@ -28,19 +45,15 @@ func TestFailedSaveReleasesRunningClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	blocker := filepath.Join(store.Dir(), "jobs.json.tmp")
-	if err = os.Mkdir(blocker, 0700); err != nil {
-		t.Fatal(err)
-	}
 	exec := reviewExecutor{called: make(chan struct{}, 1)}
 	sched := New(store, exec)
+	commit := &failingJobCommit{Store: store, fail: true}
+	sched.store = commit
 	sched.clock = func() time.Time { return now }
 	if err = sched.Tick(context.Background()); err == nil {
 		t.Fatal("fault injection did not fail save")
 	}
-	if err = os.Remove(blocker); err != nil {
-		t.Fatal(err)
-	}
+	commit.fail = false
 	if err = sched.Tick(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -73,9 +86,7 @@ func TestFailedTickPreservesExistingBusyClaim(t *testing.T) {
 	sched := New(store, reviewExecutor{called: make(chan struct{}, 1)})
 	sched.clock = func() time.Time { return now }
 	sched.running[job.ID] = struct{}{}
-	if err = os.Mkdir(filepath.Join(store.Dir(), "jobs.json.tmp"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	sched.store = &failingJobCommit{Store: store, fail: true}
 	if err = sched.Tick(context.Background()); err == nil {
 		t.Fatal("save did not fail")
 	}

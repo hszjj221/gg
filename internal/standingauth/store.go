@@ -5,12 +5,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/hszjj221/gg/internal/atomicfile"
 )
 
 // Scope is deliberately structured: a goal or a source quote is never parsed
@@ -122,17 +123,8 @@ func (s *Store) Add(g Grant) (Grant, error) {
 	if err := s.ensureDir(); err != nil {
 		return Grant{}, err
 	}
-	f, err := os.CreateTemp(s.dir, ".grant-")
-	if err != nil {
-		return Grant{}, err
-	}
-	defer os.Remove(f.Name())
-	_, writeErr := f.Write(append(data, '\n'))
-	err = errors.Join(writeErr, f.Sync(), f.Close())
-	if err != nil {
-		return Grant{}, err
-	}
-	if err := os.Rename(f.Name(), filepath.Join(s.dir, g.ID+".json")); err != nil {
+	path := filepath.Join(s.dir, g.ID+".json")
+	if err := atomicfile.WriteFile(path, append(data, '\n'), atomicfile.Options{Mode: 0o600, Sync: true}); err != nil {
 		return Grant{}, err
 	}
 	return g, nil

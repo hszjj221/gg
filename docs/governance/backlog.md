@@ -4,7 +4,6 @@
 
 | 项目 | 已知证据 | 下一步及验收 |
 | --- | --- | --- |
-| 原子替换 | artifact、library、connector、scheduler、workspace、Telegram、standingauth、KB、session rewrite 和文本工具分别操作临时文件与 rename。 | 为同目录替换建立一条标准路径。保留各调用方的数据格式、权限、取消检查、已定义的 sync 和更新锁。覆盖写入失败、rename 失败和临时文件清理。 |
 | 会话读和修复 | `Runtime.OpenSession` 走需独占的 `NewStore`，首次读在另一进程持有租约时等待。快照有缓存，读写并发下的刷新职责尚未明确。 | 先验证 cold/warm RPC、旧文件迁移、坏尾和跨进程冲突。选定只读快照与修复的所有权后迁移全部调用方。 |
 | 启动与定时执行 | CLI 的手动 job 和 daemon job 都构建触发提示、解析 profile 和装配无人值守审批；两边保留不同的输出、上下文及历史记录。嵌入配置和多处环境读取也需梳理。 | 分离共用业务规则和入口表现；明确 workspace、profile、timeout 优先级并用两个入口的用例验证。 |
 | 协议、错误与观测 | Go JSON-RPC、HTTP SSE、stdio 和 TS 声明维护同一批 run/session 语义。业务错误、传输错误和日志字段可能丢失关联。 | 建立实际 Go 回执与 TS 客户端之间的契约测试，覆盖版本、终止状态、审批、错误码和重连；梳理各重试边界。 |

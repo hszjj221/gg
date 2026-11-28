@@ -13,6 +13,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/hszjj221/gg/internal/atomicfile"
 	"github.com/hszjj221/gg/internal/filelock"
 )
 
@@ -313,35 +314,9 @@ func (s *Store) writeMeta(adir string, a *Artifact) error {
 	if err != nil {
 		return fmt.Errorf("encode artifact: %w", err)
 	}
-	return writeFileAtomic(filepath.Join(adir, "artifact.json"), data, 0o600)
+	return atomicfile.WriteFile(filepath.Join(adir, "artifact.json"), data, atomicfile.Options{Mode: 0o600})
 }
 
 func (s *Store) writeVersion(adir string, v int, ext, content string) error {
-	return writeFileAtomic(filepath.Join(adir, fmt.Sprintf("v%d.%s", v, ext)), []byte(content), 0o600)
-}
-
-// writeFileAtomic writes via a temp file plus rename so readers never see a
-// partial version.
-func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
-	if err != nil {
-		return fmt.Errorf("create temp file: %w", err)
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return fmt.Errorf("write temp file: %w", err)
-	}
-	if err := tmp.Chmod(perm); err != nil {
-		tmp.Close()
-		return fmt.Errorf("chmod temp file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close temp file: %w", err)
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return fmt.Errorf("rename temp file: %w", err)
-	}
-	return nil
+	return atomicfile.WriteFile(filepath.Join(adir, fmt.Sprintf("v%d.%s", v, ext)), []byte(content), atomicfile.Options{Mode: 0o600})
 }
