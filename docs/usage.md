@@ -46,6 +46,7 @@ In a terminal, `bash`, `edit`, and `write` ask before they run under the default
 - `gg --continue` and `gg --last` resume the latest session for this directory.
 - `--name` / `-n` sets the display name.
 - Session directory: `--session-dir`, then `GG_SESSION_DIR`, then `~/.gg/sessions`.
+- Explicit paths passed to `--session` or `gg resume` preserve the parent directory's permissions. Newly created session files use owner-only permissions.
 
 Session v3 stores messages in an append-only tree and persists the active branch with a separate head record. Older sessions upgrade on open. User messages, completed model messages, and individual tool results are saved as they finish. A torn final line is truncated back to the last valid bytes. A tool call with no saved result is left unreplayed; resume inserts a result that says the execution was interrupted. If another `gg` or `ggd` process advanced the same file, the stale write fails with a conflict.
 

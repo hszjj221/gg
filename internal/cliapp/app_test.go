@@ -178,6 +178,50 @@ func TestRunPrintModeOutputsFinalTextAndWritesSession(t *testing.T) {
 	}
 }
 
+func TestExplicitSessionPathPreservesParentPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX file permissions")
+	}
+	dir := t.TempDir()
+	shared := filepath.Join(dir, "shared")
+	if err := os.Mkdir(shared, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(shared, "session.jsonl")
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"create", []string{"--session", path, "first"}},
+		{"resume", []string{"resume", path, "second"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.Chmod(shared, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			var stdout, stderr strings.Builder
+			args := append([]string{"-p", "--api-key", "key", "--no-memory", "--no-skills"}, tc.args...)
+			code := Run(context.Background(), args, Options{
+				CWD: dir, HomeDir: filepath.Join(dir, "home"), Stdout: &stdout, Stderr: &stderr,
+				ProviderFactory: func(config.Config) agent.Provider { return &appFakeProvider{} },
+			})
+			if code != 0 {
+				t.Fatalf("exit = %d: %s", code, stderr.String())
+			}
+			if info, err := os.Stat(shared); err != nil {
+				t.Fatal(err)
+			} else if info.Mode().Perm() != 0o755 {
+				t.Fatalf("session parent mode = %04o, want 0755", info.Mode().Perm())
+			}
+			if info, err := os.Stat(path); err != nil {
+				t.Fatal(err)
+			} else if info.Mode().Perm() != 0o600 {
+				t.Fatalf("session file mode = %04o, want 0600", info.Mode().Perm())
+			}
+		})
+	}
+}
+
 func TestRunNameFlagPersistsSessionDisplayName(t *testing.T) {
 	dir := t.TempDir()
 	sessionPath := filepath.Join(dir, "session.jsonl")

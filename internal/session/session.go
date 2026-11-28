@@ -70,17 +70,25 @@ type Store struct {
 	leaseRelease func()
 }
 
+// NewStore opens or creates a session at an explicit path. Existing parent
+// directory permissions belong to the caller.
 func NewStore(path, cwd string) (*Store, error) {
-	if path == "" {
+	return newStore(path, cwd, false)
+}
+
+func newStore(path, cwd string, managedParent bool) (*Store, error) {
+	if strings.TrimSpace(path) == "" {
 		return nil, fmt.Errorf("session path is required")
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	parent := filepath.Dir(path)
+	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return nil, err
 	}
-	// MkdirAll does not tighten an existing directory: enforce owner-only
-	// so upgrades from older versions (0755) are corrected.
-	if err := os.Chmod(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
+	// Upgrade older gg-managed directories, which were created with 0755.
+	if managedParent {
+		if err := os.Chmod(parent, 0o700); err != nil {
+			return nil, err
+		}
 	}
 	release, err := acquireWriterLock(path)
 	if err != nil {

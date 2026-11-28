@@ -29,14 +29,15 @@ func NewFileRepository(root string) *FileRepository {
 
 func (r *FileRepository) Create(cwd string) (*Store, Loaded, error) {
 	filename := fmt.Sprintf("%d.jsonl", time.Now().UnixNano())
-	return r.OpenPath(filepath.Join(CWDDir(r.root, cwd), filename), cwd)
+	return openRepositoryPath(filepath.Join(CWDDir(r.root, cwd), filename), cwd, true)
 }
 
 func (r *FileRepository) OpenPath(path, cwd string) (*Store, Loaded, error) {
-	if strings.TrimSpace(path) == "" {
-		return nil, Loaded{}, fmt.Errorf("session path is required")
-	}
-	store, err := NewStore(path, cwd)
+	return openRepositoryPath(path, cwd, false)
+}
+
+func openRepositoryPath(path, cwd string, managedParent bool) (*Store, Loaded, error) {
+	store, err := newStore(path, cwd, managedParent)
 	if err != nil {
 		return nil, Loaded{}, err
 	}
@@ -44,7 +45,8 @@ func (r *FileRepository) OpenPath(path, cwd string) (*Store, Loaded, error) {
 }
 
 func (r *FileRepository) OpenForCWD(cwd, target string, allowPath bool) (*Store, Loaded, error) {
-	if !allowPath && looksLikePath(strings.TrimSpace(target)) {
+	explicitPath := looksLikePath(strings.TrimSpace(target))
+	if !allowPath && explicitPath {
 		return nil, Loaded{}, fmt.Errorf("session must be addressed by id")
 	}
 	path, err := FindForCWD(r.root, cwd, target)
@@ -61,7 +63,7 @@ func (r *FileRepository) OpenForCWD(cwd, target string, allowPath bool) (*Store,
 		}
 		path = anywhere
 	}
-	return r.OpenPath(path, cwd)
+	return openRepositoryPath(path, cwd, !explicitPath)
 }
 
 func (r *FileRepository) OpenLatest(cwd string) (*Store, Loaded, error) {
@@ -69,7 +71,7 @@ func (r *FileRepository) OpenLatest(cwd string) (*Store, Loaded, error) {
 	if err != nil {
 		return nil, Loaded{}, err
 	}
-	return r.OpenPath(latest.Path, cwd)
+	return openRepositoryPath(latest.Path, cwd, true)
 }
 
 func (r *FileRepository) List(cwd string) ([]Info, error) {
