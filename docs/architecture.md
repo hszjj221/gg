@@ -29,6 +29,7 @@ flowchart LR
 | `internal/transport/stdio` | Concurrent newline-delimited JSON-RPC for local child processes. |
 | `internal/transport/httpapi` | Bearer-protected RPC plus replayable SSE events for browser deployments. |
 | `internal/daemon` and `cmd/ggd` | Composition root for config, provider, repository, workspace, and transports. |
+| `internal/daemon/instance` | Local ownership of daemon channels via the `ggd.pid` lock. Shared by daemon startup and the CLI liveness probe. |
 | `internal/cliapp` | CLI composition only (one-shot prompts, line-based interactive mode, management commands). Business behavior delegates to `app.Service`. |
 | `internal/userprofile` | User profile (`~/.gg/USER.md`): load, parse, and render the "who you are" system block. |
 | `internal/memory` | Structured memory store (`~/.gg/memory/`): curated `MEMORY.md`, daily logs `YYYY-MM-DD.md`, `people/` and `groups/` notes, legacy `memory.md` migration, daily-log pruning, and keyword search. |

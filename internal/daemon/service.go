@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/hszjj221/gg/internal/daemon/instance"
 )
 
 // Service installation keeps ggd alive across crashes and reboots: without
@@ -210,7 +212,7 @@ func uninstallService(stdout, stderr io.Writer, home string) int {
 
 // daemonStatus reports whether a ggd process appears to be running.
 func daemonStatus(stdout io.Writer, home string) int {
-	if DaemonAlive(home) {
+	if instance.Alive(home) {
 		fmt.Fprintln(stdout, "ggd is running")
 		return 0
 	}

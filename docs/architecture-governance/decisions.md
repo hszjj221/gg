@@ -2,7 +2,7 @@
 
 ## G01 组成根与本地实例状态
 
-状态为实施中。
+状态为已实施。
 
 现状：`gg job add` 仅探测 `ggd.pid` 的锁，却导入组装完整运行时和传输层的 `internal/daemon`。Daemon 启动和 status 也使用这份状态。
 

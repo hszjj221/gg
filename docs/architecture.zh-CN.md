@@ -29,6 +29,7 @@ flowchart LR
 | `internal/transport/stdio` | 面向本地子进程的并发换行分隔 JSON-RPC。 |
 | `internal/transport/httpapi` | Bearer 保护的 RPC + 可回放的 SSE 事件，供浏览器部署。 |
 | `internal/daemon` 与 `cmd/ggd` | 配置、provider、仓库、工作区、传输层的组装根。 |
+| `internal/daemon/instance` | 以 `ggd.pid` 锁维护本地通道所有权，由 daemon 启动和 CLI 存活探测共用。 |
 | `internal/cliapp` | 只做 CLI 组装（一次性 prompt、按行交互、管理命令）。业务行为委托给 `app.Service`。 |
 | `internal/userprofile` | 用户画像（`~/.gg/USER.md`）：加载、解析、渲染 "who you are" 系统块。 |
 | `internal/memory` | 结构化记忆存储（`~/.gg/memory/`）：精选 `MEMORY.md`、日常日志 `YYYY-MM-DD.md`、`people/` 和 `groups/` 笔记、旧版 `memory.md` 迁移、日常日志裁剪、关键词检索。 |

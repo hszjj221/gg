@@ -13,6 +13,7 @@ import (
 
 	"github.com/hszjj221/gg/internal/agent"
 	"github.com/hszjj221/gg/internal/config"
+	"github.com/hszjj221/gg/internal/daemon/instance"
 )
 
 func testStdinLogger() *slog.Logger {
@@ -66,7 +67,7 @@ func TestRunRefusesStartWhenInstanceLockUnavailable(t *testing.T) {
 // refusing to start or doubling every channel.
 func TestRunSidecarDegradesWhenInstanceLockHeld(t *testing.T) {
 	home := t.TempDir()
-	holder, err := WritePidFile(home)
+	holder, err := instance.Acquire(home)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +87,7 @@ func TestRunSidecarDegradesWhenInstanceLockHeld(t *testing.T) {
 // Without the sidecar flag, a second full daemon is still refused outright.
 func TestRunRefusesSecondFullDaemon(t *testing.T) {
 	home := t.TempDir()
-	holder, err := WritePidFile(home)
+	holder, err := instance.Acquire(home)
 	if err != nil {
 		t.Fatal(err)
 	}
