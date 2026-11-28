@@ -227,3 +227,21 @@ func (f *fakeEmbedder) Embed(_ context.Context, texts []string) ([][]float32, er
 	}
 	return out, nil
 }
+
+func TestIndexMatchesEndpoint(t *testing.T) {
+	cases := []struct {
+		recorded, configured string
+		want                 bool
+	}{
+		{"https://x/v1", "https://x/v1", true},
+		{"https://x/v1/", "https://x/v1", true},
+		{"https://x/v1", "https://y/v1", false},
+		{"", "https://chat.example.test/v1", true},
+	}
+	for _, c := range cases {
+		ix := Index{EmbedBaseURL: c.recorded}
+		if got := ix.MatchesEndpoint(c.configured); got != c.want {
+			t.Errorf("recorded %q and configured %q match = %t, want %t", c.recorded, c.configured, got, c.want)
+		}
+	}
+}

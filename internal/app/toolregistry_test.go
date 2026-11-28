@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,6 +20,8 @@ import (
 	"github.com/hszjj221/gg/internal/config"
 	"github.com/hszjj221/gg/internal/connector"
 	"github.com/hszjj221/gg/internal/connector/google"
+	"github.com/hszjj221/gg/internal/kb"
+	"github.com/hszjj221/gg/internal/media"
 	"github.com/hszjj221/gg/internal/memory"
 	"github.com/hszjj221/gg/internal/tools"
 )
@@ -212,19 +216,63 @@ func TestProviderDegradeLogic(t *testing.T) {
 	})
 }
 
+func TestBuildKBToolsUsesConfiguredEmbeddingEndpoint(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/embeddings" || r.Header.Get("Authorization") != "Bearer embedding-test" {
+			t.Errorf("unexpected embeddings request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[1]}]}`))
+	}))
+	defer server.Close()
+	t.Setenv("GG_EMBED_BASE_URL", server.URL)
+	t.Setenv("GG_EMBED_API_KEY", "embedding-test")
+	cfg, err := config.Resolve(config.Options{HomeDir: t.TempDir(), BaseURL: "http://127.0.0.1:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := kb.NewIndex(kb.DefaultName, "test", server.URL, []kb.Chunk{
+		{ID: "doc#0", Source: "doc.md", Text: "matching knowledge"},
+	}, [][]float32{{1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := index.Save(cfg.KBDir); err != nil {
+		t.Fatal(err)
+	}
+
+	built := buildForTest(t, buildKBTools, testToolContext(t, cfg))
+	if len(built) != 1 {
+		t.Fatalf("built %d KB tools, want one", len(built))
+	}
+	result := built[0].Execute(context.Background(), json.RawMessage(`{"query":"find knowledge"}`))
+	if result.IsError || len(result.Content) == 0 || !strings.Contains(result.Content[0].Text, "matching knowledge") {
+		t.Fatalf("KB search result = %+v", result)
+	}
+}
+
 func TestToolMemoMediaClientRebuildsOnConfigChange(t *testing.T) {
 	m := &ToolMemo{}
+	clientForTest := func(cfg config.Config) *media.Client {
+		resolved, enabled := cfg.MediaClientConfig()
+		return m.mediaClientFor(resolved, enabled)
+	}
 	cfg := config.Config{BaseURL: "https://a.example.com", HomeDir: "/tmp/x"}
-	c1 := m.MediaClient(cfg)
-	c2 := m.MediaClient(cfg)
+	c1 := clientForTest(cfg)
+	c2 := clientForTest(cfg)
 	if c1 == nil || c1 != c2 {
 		t.Fatal("same config must return the same memoized client")
 	}
+	cfg.HomeDir += string(filepath.Separator) + "."
+	if c := clientForTest(cfg); c != c1 {
+		t.Fatal("equivalent resolved media directory rebuilt the client")
+	}
 	cfg.BaseURL = "https://b.example.com"
-	if c3 := m.MediaClient(cfg); c3 == c1 {
+	if c3 := clientForTest(cfg); c3 == c1 {
 		t.Fatal("changed config must rebuild the media client")
 	}
-	if m.MediaClient(config.Config{}) != nil {
+	if clientForTest(config.Config{}) != nil {
 		t.Fatal("empty base URL must yield nil client")
 	}
 }

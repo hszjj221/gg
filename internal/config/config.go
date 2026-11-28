@@ -142,14 +142,8 @@ type Config struct {
 	// Compat carries the selected provider's protocol quirks to the
 	// OpenAI-compatible client.
 	Compat ProviderCompat
-	// EmbedBaseURL/EmbedAPIKey optionally override the chat provider's
-	// endpoint for embeddings (used by `gg kb` and the kb_search tool).
-	// Resolved from GG_EMBED_BASE_URL / GG_EMBED_API_KEY. EmbedAPIKey is
-	// the raw env value; prefer Config.ResolveEmbedKey, which routes the
-	// dedicated key through the full auth chain (explicit value >
-	// credentials.json "embed" > GG_EMBED_API_KEY > chat provider key).
-	EmbedBaseURL string
-	EmbedAPIKey  string
+	// embedBaseURL overrides the chat endpoint for embeddings.
+	embedBaseURL string
 	// Media* optionally override the chat provider's endpoint for media
 	// (image/TTS/STT). Resolved from GG_MEDIA_* env vars.
 	MediaBaseURL    string
@@ -327,8 +321,7 @@ func Resolve(options Options) (Config, error) {
 		Connectors:         resolveConnectorConfig(home, cfgFile.Connectors),
 		CWD:                cwd,
 		NoContextFiles:     options.NoContextFiles,
-		EmbedBaseURL:       os.Getenv("GG_EMBED_BASE_URL"),
-		EmbedAPIKey:        os.Getenv("GG_EMBED_API_KEY"),
+		embedBaseURL:       os.Getenv("GG_EMBED_BASE_URL"),
 		MediaBaseURL:       os.Getenv("GG_MEDIA_BASE_URL"),
 		MediaAPIKey:        os.Getenv("GG_MEDIA_API_KEY"),
 		MediaImageModel:    os.Getenv("GG_MEDIA_IMAGE_MODEL"),
@@ -411,6 +404,12 @@ func (c Config) MediaClientConfig() (media.Config, bool) {
 		STTModel:   c.MediaSTTModel,
 		Dir:        filepath.Join(c.HomeDir, ".gg", "media"),
 	}, true
+}
+
+// ResolveEmbedBaseURL selects the explicit endpoint, the dedicated embeddings
+// endpoint, or the selected chat provider's endpoint in that order.
+func (c Config) ResolveEmbedBaseURL(explicit string) string {
+	return first(explicit, c.embedBaseURL, c.BaseURL)
 }
 
 func (c Config) AvailableSelections() []string {

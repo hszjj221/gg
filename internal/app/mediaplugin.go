@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"path/filepath"
 
 	"github.com/hszjj221/gg/internal/agent"
 	"github.com/hszjj221/gg/internal/tools"
@@ -16,7 +15,8 @@ func mediaTools() ToolProvider {
 
 func buildMediaTools(ctx context.Context, tc ToolContext) ([]agent.Tool, error) {
 	// Media tools degrade to absent when the provider base URL is missing.
-	mclient := tc.Memoized.MediaClient(tc.Config)
+	cfg, enabled := tc.Config.MediaClientConfig()
+	mclient := tc.Memoized.mediaClientFor(cfg, enabled)
 	if mclient == nil {
 		return nil, nil
 	}
@@ -25,7 +25,7 @@ func buildMediaTools(ctx context.Context, tc ToolContext) ([]agent.Tool, error) 
 		tools.NewTTSTool(mclient),
 		tools.NewSTTToolWithRoots(mclient, []string{
 			tc.Config.CWD,
-			filepath.Join(tc.Config.HomeDir, ".gg", "media"),
+			cfg.Dir,
 		}),
 	}, nil
 }

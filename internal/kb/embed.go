@@ -37,7 +37,7 @@ type OpenAIEmbedder struct {
 func NewOpenAIEmbedder(apiKey, baseURL, model string) *OpenAIEmbedder {
 	return &OpenAIEmbedder{
 		apiKey:  apiKey,
-		baseURL: strings.TrimRight(baseURL, "/"),
+		baseURL: normalizeEndpoint(baseURL),
 		model:   model,
 		client:  &http.Client{Timeout: 60 * time.Second},
 	}
@@ -128,8 +128,6 @@ func snippet(b []byte, n int) string {
 	return string(b[:n]) + "..."
 }
 
-// SameEndpoint reports whether two embeddings base URLs identify the same
-// endpoint, ignoring a trailing slash (the embedder normalizes the same way).
-func SameEndpoint(a, b string) bool {
-	return strings.TrimRight(a, "/") == strings.TrimRight(b, "/")
+func normalizeEndpoint(baseURL string) string {
+	return strings.TrimRight(baseURL, "/")
 }
