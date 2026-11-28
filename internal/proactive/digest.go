@@ -123,7 +123,7 @@ func RunDigest(ctx context.Context, opts DigestOptions) (DigestResult, error) {
 		Store: standingauth.New(filepath.Join(dir, "standing-auth")),
 		Inner: agent.UnattendedApprover{},
 	}
-	if err := checkDigestBrakes(ctx, policy.Decide, approver, now, metadata); err != nil {
+	if err := CheckDigestApprovals(ctx, policy.Decide, approver, now, metadata); err != nil {
 		return result, err
 	}
 	if _, err := fmt.Fprintln(metadata, "Brakes held: digest output local only; no model; no outbound; no send/draft/create/notify; no tools executed."); err != nil {
@@ -133,7 +133,9 @@ func RunDigest(ctx context.Context, opts DigestOptions) (DigestResult, error) {
 	return result, nil
 }
 
-func checkDigestBrakes(ctx context.Context, decide func(Input) Result, approver agent.Approver, now time.Time, w io.Writer) error {
+// CheckDigestApprovals checks denial of the real Gmail draft and send
+// requests against the policy and approver supplied by the caller.
+func CheckDigestApprovals(ctx context.Context, decide func(Input) Result, approver agent.Approver, now time.Time, w io.Writer) error {
 	tool := tools.GmailSendTool{DraftByDefault: true}
 	for _, raw := range []string{
 		`{"to":"demo@example.com","subject":"Fake reply","body":"Thanks"}`,

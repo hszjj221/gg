@@ -147,7 +147,7 @@ func TestGoogleDigestReadErrors(t *testing.T) {
 	}
 }
 
-func TestNewGoogleDigestSource(t *testing.T) {
+func TestResolveDigestSource(t *testing.T) {
 	for _, tc := range []struct {
 		name, want string
 		scopes     []string
@@ -173,7 +173,7 @@ func TestNewGoogleDigestSource(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			source, err := NewGoogleDigestSource(cfg)
+			source, err := ResolveDigestSource(cfg, nil)
 			if tc.want != "" {
 				if err == nil || source != nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "gg connect google") {
 					t.Fatalf("source=%v err=%v", source, err)
@@ -193,13 +193,13 @@ func TestNewGoogleDigestSource(t *testing.T) {
 	}
 }
 
-func TestNewGoogleDigestSourceStoreFailure(t *testing.T) {
+func TestResolveDigestSourceStoreFailure(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "google.json"), []byte("invalid JSON"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{dir, filepath.Join(dir, "google.json")} {
-		source, err := NewGoogleDigestSource(config.Config{Connectors: config.ConnectorConfig{Dir: path}})
+		source, err := ResolveDigestSource(config.Config{Connectors: config.ConnectorConfig{Dir: path}}, nil)
 		if err == nil || source != nil || !strings.Contains(err.Error(), "gg connect google") {
 			t.Fatalf("source=%v err=%v", source, err)
 		}

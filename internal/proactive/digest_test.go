@@ -185,7 +185,7 @@ func TestDigestBrakesFailClosed(t *testing.T) {
 				calls++
 				return agent.ApprovalDecision{Allow: calls == tc.allowOn}, tc.err
 			})
-			err := checkDigestBrakes(context.Background(), func(Input) Result { return Result{Decision: tc.policy} }, approver, time.Now(), io.Discard)
+			err := CheckDigestApprovals(context.Background(), func(Input) Result { return Result{Decision: tc.policy} }, approver, time.Now(), io.Discard)
 			if err == nil || !strings.Contains(err.Error(), "brakes failed:") {
 				t.Fatalf("brake error = %v", err)
 			}

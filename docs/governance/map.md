@@ -55,3 +55,20 @@ flowchart LR
 - `filelock` 负责 OS advisory flock，`pidfile` 负责 daemon 独占及存活探测。session 有跨平台 O_EXCL 租约与历史恢复规则，workspace 文本工具还有进程内路径锁。这三种锁覆盖不同对象和生命周期。
 - 核心及传输 DTO 有各自可见范围。外部 HTTP、stdio、Telegram、Google、MCP、Chromium 的重试和取消策略按操作的幂等性验证。
 - README、使用说明和协议文档是对外契约线索。已知偏离与待确认事项见[任务池](backlog.md)。
+
+## 获取完整的 Go 直接依赖图
+
+上图是执行路径。以下命令基于当前 checkout 列出每个包的所有仓库内直接生产依赖。对于平台相关变体，可分别指定 `GOOS=linux`、`GOOS=darwin` 或 `GOOS=windows`。
+
+```sh
+go list -f '{{.ImportPath}} {{join .Imports " "}}' ./... |
+  awk -v prefix="$(go list -m)/" '{
+    printf "%s:", substr($1, length(prefix) + 1)
+    for (i = 2; i <= NF; i++) {
+      if (index($i, prefix) == 1) printf " %s", substr($i, length(prefix) + 1)
+    }
+    printf "\n"
+  }'
+```
+
+依赖检查从 Go 源码读取允许的结构，覆盖当前平台之外的 build tag。检查绑定了核心/构建适配器方向及 flock、文件替换的所有权，测试由 `make check` 和 CI 执行。

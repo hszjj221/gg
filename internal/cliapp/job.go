@@ -364,10 +364,7 @@ func runJobRun(ctx context.Context, cfg config.Config, options Options, store *s
 		rctx, cancel := context.WithTimeout(ctx, job.RunTimeout())
 		defer cancel()
 		started := time.Now()
-		source := options.DigestSource
-		if source == nil {
-			source, err = proactive.NewGoogleDigestSource(cfg)
-		}
+		source, err := proactive.ResolveDigestSource(cfg, options.DigestSource)
 		var result proactive.DigestResult
 		if err == nil {
 			result, err = proactive.RunDigest(rctx, proactive.DigestOptions{

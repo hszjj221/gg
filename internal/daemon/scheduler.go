@@ -29,13 +29,9 @@ type daemonJobExecutor struct {
 func (e *daemonJobExecutor) Execute(ctx context.Context, job scheduler.Job) (string, string, error) {
 	if job.ProactiveDigest {
 		e.logger.Info("scheduled job started", "job", job.Name, "proactive_digest", true)
-		source := e.digestSource
-		if source == nil {
-			var err error
-			source, err = proactive.NewGoogleDigestSource(e.cfg)
-			if err != nil {
-				return "", "", err
-			}
+		source, err := proactive.ResolveDigestSource(e.cfg, e.digestSource)
+		if err != nil {
+			return "", "", err
 		}
 		result, err := proactive.RunDigest(ctx, proactive.DigestOptions{
 			Profile: job.Profile, HomeDir: e.cfg.HomeDir, Now: time.Now(), Source: source,

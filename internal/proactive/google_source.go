@@ -24,10 +24,13 @@ type googleDigestSource struct {
 	loc    *time.Location
 }
 
-// NewGoogleDigestSource validates the stored connection and read scopes without
-// contacting Google. The client refreshes tokens on demand during live reads.
-// No runtime, provider, tool registry, or outbound delivery is involved.
-func NewGoogleDigestSource(cfg config.Config) (DigestSource, error) {
+// ResolveDigestSource uses the injected source when supplied. The live default
+// verifies the stored Google connection and read scopes locally, then refreshes
+// tokens on demand during reads.
+func ResolveDigestSource(cfg config.Config, source DigestSource) (DigestSource, error) {
+	if source != nil {
+		return source, nil
+	}
 	store, err := connector.Open(cfg.Connectors.Dir)
 	if err != nil {
 		return nil, fmt.Errorf("open Google digest connection; run: gg connect google: %w", err)
