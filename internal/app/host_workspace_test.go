@@ -80,7 +80,7 @@ func TestCreateSessionInWorkspaceWithProfile(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, svc, err := rt.service(snap.SessionID)
+			_, svc, err := loadServiceForTest(rt, snap.SessionID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -94,7 +94,7 @@ func TestCreateSessionInWorkspaceWithProfile(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, svc, err = rt.service(plain.SessionID)
+			_, svc, err = loadServiceForTest(rt, plain.SessionID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -150,14 +150,14 @@ func TestRuntimeWorkspaceIsolation(t *testing.T) {
 		t.Fatalf("ws-b sessions = %+v, want only %s", infosB, snapB.SessionID)
 	}
 	// Each service is bound to its workspace's state and root.
-	stA, svcA, err := rt.service(snapA.SessionID)
+	stA, svcA, err := loadServiceForTest(rt, snapA.SessionID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if stA.ws.ID != wsA.ID || svcA.cfg.CWD != wsA.Root {
 		t.Fatalf("ws-a service bound to workspace %q root %q", stA.ws.ID, svcA.cfg.CWD)
 	}
-	stB, svcB, err := rt.service(snapB.SessionID)
+	stB, svcB, err := loadServiceForTest(rt, snapB.SessionID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +176,7 @@ func TestRuntimeWorkspaceIsolation(t *testing.T) {
 	if len(infosA) != 2 {
 		t.Fatalf("default session did not land in ws-a: %+v", infosA)
 	}
-	st, _, err := rt.service(snapDefault.SessionID)
+	st, _, err := loadServiceForTest(rt, snapDefault.SessionID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestRuntimeOpenSessionAcrossWorkspaces(t *testing.T) {
 	if opened.SessionID != snapA.SessionID {
 		t.Fatalf("opened wrong session: %+v", opened)
 	}
-	st, _, err := rt2.service(snapA.SessionID)
+	st, _, err := loadServiceForTest(rt2, snapA.SessionID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func TestRuntimeBackfillsLegacySession(t *testing.T) {
 		t.Fatalf("header was not backfilled: %s", header)
 	}
 	// Reopening is stable: the recorded ID resolves without backfill.
-	st, _, err := rt.service(loaded.Header.ID)
+	st, _, err := loadServiceForTest(rt, loaded.Header.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -437,7 +437,7 @@ func TestOpenSessionAnywhereSkipsCorruptWorkspace(t *testing.T) {
 	// A fresh runtime (nothing cached in memory) must still reach the
 	// session in ws-b.
 	rt2 := newRuntime()
-	st, svc, err := rt2.service(snapB.SessionID)
+	st, svc, err := loadServiceForTest(rt2, snapB.SessionID)
 	if err != nil {
 		t.Fatalf("open session with corrupt ws-a: %v", err)
 	}
@@ -497,4 +497,13 @@ func TestRuntimeCanReadSessionDuringExternalTurn(t *testing.T) {
 	if err != nil || onDisk.Header.WorkspaceID != ws.ID {
 		t.Fatalf("normal open after release did not backfill the workspace: %+v, %v", onDisk.Header, err)
 	}
+}
+
+func loadServiceForTest(rt *Runtime, id string) (*workspaceState, *Service, error) {
+	st, access, err := rt.useSession(id, "")
+	if err != nil {
+		return nil, nil, err
+	}
+	defer access.release()
+	return st, access.service, nil
 }

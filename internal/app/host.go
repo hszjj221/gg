@@ -213,6 +213,12 @@ func (w *Runtime) allStates() []*workspaceState {
 	return out
 }
 
+func (w *Runtime) isClosed() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.closed
+}
+
 // workspaceForSession resolves the workspace a loaded session belongs to,
 // backfilling the workspace ID into the session header when the session
 // predates workspace bindings (or was matched by root).
@@ -316,11 +322,11 @@ func (w *Runtime) CreateSessionInWorkspaceWithProfile(name, workspaceRef, profil
 		}
 		loaded = store.State()
 	}
-	_, service, err := w.addLoaded(store, loaded, profile)
+	_, access, err := w.addLoaded(store, loaded, profile, false)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return service.Snapshot(), nil
+	return access.service.Snapshot(), nil
 }
 
 func (w *Runtime) OpenSession(sessionID string) (Snapshot, error) {
@@ -341,9 +347,9 @@ func (w *Runtime) observeSession(sessionID string) (*workspaceState, Snapshot, e
 		return nil, Snapshot{}, err
 	}
 	if opened.Store != nil {
-		st, service, err := w.addLoaded(opened.Store, opened.Loaded, "")
+		st, access, err := w.addLoaded(opened.Store, opened.Loaded, "", false)
 		if err == nil {
-			return st, service.Snapshot(), nil
+			return st, access.service.Snapshot(), nil
 		}
 		// An external writer can start or finish between open and backfill.
 		// In either case the journal state already loaded is safe to show.
@@ -352,10 +358,7 @@ func (w *Runtime) observeSession(sessionID string) (*workspaceState, Snapshot, e
 		}
 	}
 
-	w.mu.Lock()
-	closed := w.closed
-	w.mu.Unlock()
-	if closed {
+	if w.isClosed() {
 		return nil, Snapshot{}, errorf(ErrorRuntimeClosed, false, "runtime is closed")
 	}
 	loaded := opened.Loaded
@@ -377,21 +380,24 @@ func (w *Runtime) observeSession(sessionID string) (*workspaceState, Snapshot, e
 }
 
 func (w *Runtime) RenameSession(sessionID, name string) (Snapshot, error) {
-	st, service, err := w.service(sessionID)
+	st, access, err := w.useSession(sessionID, "")
 	if err != nil {
 		return Snapshot{}, err
 	}
-	if err := service.RenameSession(name); err != nil {
-		return Snapshot{}, st.manager.sessionWriteError(sessionID, service, err)
+	defer access.release()
+	if err := access.service.RenameSession(name); err != nil {
+		return Snapshot{}, st.manager.sessionWriteError(sessionID, access.service, err)
 	}
-	return service.Snapshot(), nil
+	return access.service.Snapshot(), nil
 }
 
 func (w *Runtime) SessionAction(sessionID string, action SessionAction, entryID string) (SessionUpdate, error) {
-	st, service, err := w.service(sessionID)
+	st, access, err := w.useSession(sessionID, "")
 	if err != nil {
 		return SessionUpdate{}, err
 	}
+	defer access.release()
+	service := access.service
 	switch action {
 	case SessionActionTree:
 		update, err := service.Checkout(entryID)
@@ -435,40 +441,54 @@ func (w *Runtime) StartTurnWithApprover(ctx context.Context, sessionID, prompt s
 // pins the session to that workspace: a session already open under another
 // workspace is reported by workspace name only — never by path.
 func (w *Runtime) StartTurnInWorkspace(ctx context.Context, sessionID, prompt string, requireApproval bool, workspaceRef string) (*Run, error) {
-	st, _, err := w.serviceInWorkspace(sessionID, workspaceRef)
-	if err != nil {
-		return nil, err
-	}
-	return st.manager.StartTurn(ctx, sessionID, prompt, requireApproval)
+	return w.startTurn(ctx, sessionID, prompt, workspaceRef, interactiveApprover(requireApproval))
 }
 
 // StartTurnWithApproverInWorkspace is StartTurnInWorkspace with an explicit
 // approver.
 func (w *Runtime) StartTurnWithApproverInWorkspace(ctx context.Context, sessionID, prompt string, approver agent.Approver, workspaceRef string) (*Run, error) {
-	st, _, err := w.serviceInWorkspace(sessionID, workspaceRef)
+	return w.startTurn(ctx, sessionID, prompt, workspaceRef, func(*Run) agent.Approver { return approver })
+}
+
+func (w *Runtime) startTurn(ctx context.Context, sessionID, prompt, workspaceRef string, approverFor func(*Run) agent.Approver) (*Run, error) {
+	st, access, err := w.useSession(sessionID, workspaceRef)
 	if err != nil {
 		return nil, err
 	}
-	return st.manager.StartTurnWithApprover(ctx, sessionID, prompt, approver)
+	defer access.release()
+	return st.manager.startTurn(ctx, sessionID, prompt, access.service, approverFor)
 }
 
-// serviceInWorkspace resolves the session like service, but a non-empty
-// workspaceRef pins the lookup to that workspace instead of searching all
-// of them.
-func (w *Runtime) serviceInWorkspace(sessionID, workspaceRef string) (*workspaceState, *Service, error) {
+// useSession retains the registered instance from lookup or registration
+// until the operation completes or Manager admits a turn. An explicit
+// workspaceRef scopes disk lookup to that workspace.
+func (w *Runtime) useSession(sessionID, workspaceRef string) (*workspaceState, conversationAccess, error) {
 	if workspaceRef == "" {
-		return w.service(sessionID)
+		if w.isClosed() {
+			return nil, conversationAccess{}, errorf(ErrorRuntimeClosed, false, "runtime is closed")
+		}
+		for _, st := range w.allStates() {
+			access, err := st.manager.getSession(sessionID, true)
+			if err != nil || access.service != nil {
+				return st, access, err
+			}
+		}
+		opened, err := w.findSession(sessionID, session.OpenByID)
+		if err != nil {
+			return nil, conversationAccess{}, err
+		}
+		return w.addLoaded(opened.Store, opened.Loaded, "", true)
 	}
 	ws, err := w.ResolveWorkspace(workspaceRef)
 	if err != nil {
-		return nil, nil, err
+		return nil, conversationAccess{}, err
 	}
 	st, err := w.getState(ws.ID)
 	if err != nil {
-		return nil, nil, err
+		return nil, conversationAccess{}, err
 	}
-	if service, ok := st.manager.Get(sessionID); ok {
-		return st, service, nil
+	if access, err := st.manager.getSession(sessionID, true); err != nil || access.service != nil {
+		return st, access, err
 	}
 	// The session may already be open under a different workspace: name
 	// that workspace only. Roots are private to the daemon host and must
@@ -478,26 +498,27 @@ func (w *Runtime) serviceInWorkspace(sessionID, workspaceRef string) (*workspace
 			continue
 		}
 		if _, ok := other.manager.Get(sessionID); ok {
-			return nil, nil, errorf(ErrorWorkspaceMismatch, false,
+			return nil, conversationAccess{}, errorf(ErrorWorkspaceMismatch, false,
 				"session %q belongs to workspace %q", sessionID, other.ws.Name)
 		}
 	}
 	opened, err := w.repository.OpenForCWD(ws.Root, sessionID, session.OpenByID)
 	if err != nil {
 		if errors.Is(err, session.ErrNotFound) {
-			return nil, nil, wrapError(ErrorSessionNotFound, false, err, "session %q not found", sessionID)
+			return nil, conversationAccess{}, wrapError(ErrorSessionNotFound, false, err, "session %q not found", sessionID)
 		}
-		return nil, nil, err
+		return nil, conversationAccess{}, err
 	}
 	resolved, err := w.workspaceForSession(opened.Store, opened.Loaded)
 	if err != nil {
-		return nil, nil, err
+		return nil, conversationAccess{}, err
 	}
 	if resolved.ID != ws.ID {
-		return nil, nil, errorf(ErrorWorkspaceMismatch, false,
+		return nil, conversationAccess{}, errorf(ErrorWorkspaceMismatch, false,
 			"session %q belongs to workspace %q", sessionID, resolved.Name)
 	}
-	return w.addLoaded(opened.Store, opened.Loaded, "")
+	access, err := w.registerLoaded(st, opened.Store, opened.Loaded, "", true)
+	return st, access, err
 }
 
 func (w *Runtime) WaitRun(ctx context.Context, runID string, afterSequence int64) ([]Event, bool, error) {
@@ -553,25 +574,12 @@ func (w *Runtime) Approve(runID, approvalID string, allow bool) error {
 }
 
 func (w *Runtime) Steer(sessionID, text string, followUp bool) error {
-	st, _, err := w.service(sessionID)
+	st, access, err := w.useSession(sessionID, "")
 	if err != nil {
 		return err
 	}
-	return st.manager.Steer(sessionID, text, followUp)
-}
-
-// service returns the workspace state and conversation service for a
-// session, opening the session in whichever workspace holds it when it is
-// not already open.
-func (w *Runtime) service(sessionID string) (*workspaceState, *Service, error) {
-	if st, service := w.cachedSession(sessionID); service != nil {
-		return st, service, nil
-	}
-	opened, err := w.findSession(sessionID, session.OpenByID)
-	if err != nil {
-		return nil, nil, err
-	}
-	return w.addLoaded(opened.Store, opened.Loaded, "")
+	defer access.release()
+	return st.manager.steer(sessionID, text, followUp, access.service)
 }
 
 func (w *Runtime) cachedSession(sessionID string) (*workspaceState, *Service) {
@@ -640,19 +648,24 @@ func (w *Runtime) DegradedProviders() []DegradedProvider {
 	return out
 }
 
-func (w *Runtime) addLoaded(store *session.Store, loaded session.Loaded, profile string) (*workspaceState, *Service, error) {
+func (w *Runtime) addLoaded(store *session.Store, loaded session.Loaded, profile string, retain bool) (*workspaceState, conversationAccess, error) {
 	ws, err := w.workspaceForSession(store, loaded)
 	if err != nil {
-		return nil, nil, err
+		return nil, conversationAccess{}, err
 	}
 	st, err := w.getState(ws.ID)
 	if err != nil {
-		return nil, nil, err
+		return nil, conversationAccess{}, err
 	}
+	access, err := w.registerLoaded(st, store, loaded, profile, retain)
+	return st, access, err
+}
+
+func (w *Runtime) registerLoaded(st *workspaceState, store *session.Store, loaded session.Loaded, profile string, retain bool) (conversationAccess, error) {
 	// The service's root comes from the workspace, not the process:
 	// tools run sandboxed to the workspace the session belongs to.
 	cfg := w.cfg
-	cfg.CWD = ws.Root
+	cfg.CWD = st.ws.Root
 	if profile != "" {
 		cfg.Profile = profile
 	}
@@ -666,13 +679,9 @@ func (w *Runtime) addLoaded(store *session.Store, loaded session.Loaded, profile
 		Degraded:        st.degraded,
 	}, store, loaded, "")
 	if err != nil {
-		return nil, nil, err
+		return conversationAccess{}, err
 	}
-	service, err = st.manager.getOrAdd(service)
-	if err != nil {
-		return nil, nil, err
-	}
-	return st, service, nil
+	return st.manager.getOrAdd(service, retain)
 }
 
 // Close cancels all workspaces concurrently before waiting for resource cleanup.

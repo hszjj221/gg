@@ -92,13 +92,26 @@ type Manager struct {
 	closeDone chan struct{}
 	closeErr  error
 
-	mu            sync.RWMutex
-	sessions      map[string]*Service
-	sessionAccess map[string]uint64
-	runs          map[string]*Run
-	active        map[string]string
-	accessSeq     uint64
-	options       ManagerOptions
+	mu        sync.Mutex
+	sessions  map[string]*cachedConversation
+	runs      map[string]*Run
+	active    map[string]string
+	accessSeq uint64
+	options   ManagerOptions
+}
+
+// The cache owns recency and temporary users as well as the service itself.
+// A run protects its entry through active, after the startup user releases it.
+type cachedConversation struct {
+	service          *Service
+	lastAccess       uint64
+	users            int
+	retireWhenUnused bool
+}
+
+type conversationAccess struct {
+	service *Service
+	release func()
 }
 
 func NewManager() *Manager {
@@ -132,88 +145,122 @@ func NewManagerWithOptions(options ManagerOptions) *Manager {
 		options.Clock = time.Now
 	}
 	return &Manager{
-		sessions:      make(map[string]*Service),
-		sessionAccess: make(map[string]uint64),
-		runs:          make(map[string]*Run),
-		active:        make(map[string]string),
-		options:       options,
-		closeDone:     make(chan struct{}),
+		sessions:  make(map[string]*cachedConversation),
+		runs:      make(map[string]*Run),
+		active:    make(map[string]string),
+		options:   options,
+		closeDone: make(chan struct{}),
 	}
 }
 
 func (m *Manager) Add(service *Service) (string, error) {
-	canonical, err := m.getOrAdd(service)
+	access, err := m.getOrAdd(service, false)
 	if err != nil {
 		return "", err
 	}
-	return canonical.Snapshot().SessionID, nil
+	return access.service.Snapshot().SessionID, nil
 }
 
-func (m *Manager) getOrAdd(service *Service) (*Service, error) {
+func (m *Manager) getOrAdd(service *Service, retain bool) (conversationAccess, error) {
 	if service == nil {
-		return nil, fmt.Errorf("conversation service is required")
+		return conversationAccess{}, fmt.Errorf("conversation service is required")
 	}
 	id := service.Snapshot().SessionID
 	if id == "" {
 		_ = service.Close()
-		return nil, fmt.Errorf("conversation must have a persisted session")
+		return conversationAccess{}, fmt.Errorf("conversation must have a persisted session")
 	}
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
 		_ = service.Close()
-		return nil, errorf(ErrorRuntimeClosed, false, "runtime is closed")
+		return conversationAccess{}, errorf(ErrorRuntimeClosed, false, "runtime is closed")
 	}
 	if existing := m.sessions[id]; existing != nil {
-		m.touchSessionLocked(id)
+		access, err := m.accessSessionLocked(id, existing, retain)
 		m.mu.Unlock()
-		if existing != service {
+		if existing.service != service {
 			_ = service.Close()
 		}
-		return existing, nil
+		return access, err
 	}
-	m.sessions[id] = service
-	m.touchSessionLocked(id)
+	entry := &cachedConversation{service: service}
+	m.sessions[id] = entry
+	access, err := m.accessSessionLocked(id, entry, retain)
 	evicted := m.pruneSessionsLocked(id)
 	m.mu.Unlock()
 	closeServices(evicted)
-	return service, nil
+	return access, err
 }
 
 func (m *Manager) Get(sessionID string) (*Service, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.pruneRunsLocked(m.options.Clock())
-	service, ok := m.sessions[sessionID]
-	if ok {
-		m.touchSessionLocked(sessionID)
-	}
-	return service, ok
+	access, _ := m.getSession(sessionID, false)
+	return access.service, access.service != nil
 }
 
-func (m *Manager) Snapshots() []Snapshot {
+func (m *Manager) getSession(sessionID string, retain bool) (conversationAccess, error) {
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	if retain && m.closed {
+		return conversationAccess{}, errorf(ErrorRuntimeClosed, false, "runtime is closed")
+	}
 	m.pruneRunsLocked(m.options.Clock())
-	services := make([]*Service, 0, len(m.sessions))
-	for sessionID, service := range m.sessions {
-		services = append(services, service)
-		m.touchSessionLocked(sessionID)
+	if entry := m.sessions[sessionID]; entry != nil {
+		return m.accessSessionLocked(sessionID, entry, retain)
+	}
+	return conversationAccess{}, nil
+}
+
+func (m *Manager) accessSessionLocked(id string, entry *cachedConversation, retain bool) (conversationAccess, error) {
+	if retain && entry.retireWhenUnused {
+		return conversationAccess{}, sessionConflict(id, session.ErrLocked)
+	}
+	m.touchSessionLocked(entry)
+	access := conversationAccess{service: entry.service}
+	if retain {
+		entry.users++
+		m.workers.Add(1)
+		access.release = func() { m.releaseSession(id, entry) }
+	}
+	return access, nil
+}
+
+func (m *Manager) releaseSession(id string, entry *cachedConversation) {
+	defer m.workers.Done()
+	m.mu.Lock()
+	entry.users--
+	var evicted []*Service
+	if entry.users == 0 {
+		protected := id
+		switch {
+		case m.sessions[id] != entry:
+			evicted = append(evicted, entry.service)
+			protected = ""
+		case entry.retireWhenUnused:
+			_, service := m.invalidateIdleSessionLocked(id, entry.service, false)
+			evicted = append(evicted, service)
+			protected = ""
+		default:
+			m.touchSessionLocked(entry)
+		}
+		// Preserve the just-used entry when other entries are busy, as on insertion.
+		evicted = append(evicted, m.pruneSessionsLocked(protected)...)
 	}
 	m.mu.Unlock()
-	result := make([]Snapshot, 0, len(services))
-	for _, service := range services {
-		result = append(result, service.Snapshot())
-	}
-	return result
+	closeServices(evicted)
 }
 
 func (m *Manager) StartTurn(parent context.Context, sessionID, prompt string, requireApproval bool) (*Run, error) {
-	return m.startTurn(parent, sessionID, prompt, func(run *Run) agent.Approver {
-		if requireApproval {
+	return m.startTurn(parent, sessionID, prompt, nil, interactiveApprover(requireApproval))
+}
+
+func interactiveApprover(required bool) func(*Run) agent.Approver {
+	return func(run *Run) agent.Approver {
+		if required {
 			return runApprover{run: run}
 		}
 		return nil
-	})
+	}
 }
 
 // StartTurnWithApprover starts a turn with an explicit approver instead of the
@@ -221,21 +268,22 @@ func (m *Manager) StartTurn(parent context.Context, sessionID, prompt string, re
 // where no human is available to answer approval prompts; callers pass a
 // policy approver such as agent.UnattendedApprover.
 func (m *Manager) StartTurnWithApprover(parent context.Context, sessionID, prompt string, approver agent.Approver) (*Run, error) {
-	return m.startTurn(parent, sessionID, prompt, func(*Run) agent.Approver { return approver })
+	return m.startTurn(parent, sessionID, prompt, nil, func(*Run) agent.Approver { return approver })
 }
 
-func (m *Manager) startTurn(parent context.Context, sessionID, prompt string, approverFor func(*Run) agent.Approver) (*Run, error) {
+func (m *Manager) startTurn(parent context.Context, sessionID, prompt string, expected *Service, approverFor func(*Run) agent.Approver) (*Run, error) {
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
 		return nil, errorf(ErrorRuntimeClosed, false, "runtime is closed")
 	}
 	m.pruneRunsLocked(m.options.Clock())
-	service, ok := m.sessions[sessionID]
-	if !ok {
+	entry, err := m.sessionForOperationLocked(sessionID, expected)
+	if err != nil {
 		m.mu.Unlock()
-		return nil, errorf(ErrorSessionNotFound, false, "session %q is not open", sessionID)
+		return nil, err
 	}
+	service := entry.service
 	if runID := m.active[sessionID]; runID != "" {
 		m.mu.Unlock()
 		return nil, errorf(ErrorRunConflict, true, "session %q already has active run %q", sessionID, runID)
@@ -254,7 +302,7 @@ func (m *Manager) startTurn(parent context.Context, sessionID, prompt string, ap
 	run.replay.maxBytes = m.options.MaxEventBytes
 	m.runs[run.id] = run
 	m.active[sessionID] = run.id
-	m.touchSessionLocked(sessionID)
+	m.touchSessionLocked(entry)
 	m.mu.Unlock()
 
 	ctx = context.WithValue(ctx, runIDKey{}, run.id)
@@ -306,7 +354,7 @@ func (m *Manager) startTurn(parent context.Context, sessionID, prompt string, ap
 		}
 		var evicted []*Service
 		if errors.Is(err, session.ErrConflict) {
-			if retired := m.detachIdleSessionLocked(sessionID, service); retired != nil {
+			if _, retired := m.invalidateIdleSessionLocked(sessionID, service, false); retired != nil {
 				evicted = append(evicted, retired)
 			}
 		}
@@ -364,46 +412,71 @@ func (m *Manager) Approve(runID, approvalID string, decision agent.ApprovalDecis
 	return run.approve(approvalID, decision)
 }
 
-func (m *Manager) Steer(sessionID, text string, followUp bool) error {
-	m.mu.Lock()
-	service, ok := m.sessions[sessionID]
-	if !ok {
-		m.mu.Unlock()
-		return errorf(ErrorSessionNotFound, false, "session %q is not open", sessionID)
+func (m *Manager) sessionForOperationLocked(id string, expected *Service) (*cachedConversation, error) {
+	entry := m.sessions[id]
+	if expected != nil && (entry == nil || entry.service != expected) {
+		return nil, sessionConflict(id, session.ErrConflict)
 	}
-	m.touchSessionLocked(sessionID)
-	m.mu.Unlock()
-	service.Queue().Add(text, followUp)
+	if entry == nil {
+		return nil, errorf(ErrorSessionNotFound, false, "session %q is not open", id)
+	}
+	if entry.retireWhenUnused {
+		return nil, sessionConflict(id, session.ErrLocked)
+	}
+	return entry, nil
+}
+
+func (m *Manager) steer(sessionID, text string, followUp bool, expected *Service) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entry, err := m.sessionForOperationLocked(sessionID, expected)
+	if err != nil {
+		return err
+	}
+	m.touchSessionLocked(entry)
+	entry.service.Queue().Add(text, followUp)
 	return nil
 }
 
 func (m *Manager) sessionWriteError(sessionID string, service *Service, err error) error {
 	if errors.Is(err, session.ErrConflict) || errors.Is(err, session.ErrLocked) {
-		m.retireIdleSession(sessionID, service)
-		return wrapError(ErrorSessionConflict, true, err, "session %q changed in another process; reopen and retry", sessionID)
+		m.retireIdleSession(sessionID, service, errors.Is(err, session.ErrLocked))
+		return sessionConflict(sessionID, err)
 	}
 	return err
 }
 
-func (m *Manager) retireIdleSession(sessionID string, expected *Service) bool {
+func sessionConflict(sessionID string, cause error) error {
+	return wrapError(ErrorSessionConflict, true, cause, "session %q changed in another process; reopen and retry", sessionID)
+}
+
+func (m *Manager) retireIdleSession(sessionID string, expected *Service, waitForUsers bool) bool {
 	m.mu.Lock()
-	service := m.detachIdleSessionLocked(sessionID, expected)
+	retired, service := m.invalidateIdleSessionLocked(sessionID, expected, waitForUsers)
 	m.mu.Unlock()
 	if service != nil {
 		_ = service.Close()
 	}
-	return service != nil
+	return retired
 }
 
-// detachIdleSessionLocked transfers ownership of the exact cached instance to
-// the caller for cleanup outside mu. The same ID may have been reopened.
-func (m *Manager) detachIdleSessionLocked(sessionID string, expected *Service) *Service {
-	if expected == nil || m.sessions[sessionID] != expected || m.active[sessionID] != "" {
-		return nil
+// A journal conflict makes the instance immediately replaceable. A busy
+// external lease may end without any change, so wait for accepted users before
+// making its still-writable instance replaceable. Close outside the cache lock.
+func (m *Manager) invalidateIdleSessionLocked(sessionID string, expected *Service, waitForUsers bool) (bool, *Service) {
+	entry := m.sessions[sessionID]
+	if entry == nil || entry.service != expected || m.active[sessionID] != "" {
+		return false, nil
+	}
+	if waitForUsers && entry.users != 0 {
+		entry.retireWhenUnused = true
+		return true, nil
 	}
 	delete(m.sessions, sessionID)
-	delete(m.sessionAccess, sessionID)
-	return expected
+	if entry.users != 0 {
+		return true, nil
+	}
+	return true, entry.service
 }
 
 // Close stops admission, cancels all turns, then releases resources after
@@ -425,11 +498,10 @@ func (m *Manager) Close(ctx context.Context) error {
 			m.workers.Wait()
 			m.mu.Lock()
 			services := make([]*Service, 0, len(m.sessions))
-			for _, service := range m.sessions {
-				services = append(services, service)
+			for _, entry := range m.sessions {
+				services = append(services, entry.service)
 			}
 			clear(m.sessions)
-			clear(m.sessionAccess)
 			m.mu.Unlock()
 			var errs []error
 			for _, service := range services {
@@ -455,9 +527,9 @@ func closeServices(services []*Service) {
 	}
 }
 
-func (m *Manager) touchSessionLocked(sessionID string) {
+func (m *Manager) touchSessionLocked(entry *cachedConversation) {
 	m.accessSeq++
-	m.sessionAccess[sessionID] = m.accessSeq
+	entry.lastAccess = m.accessSeq
 }
 
 func (m *Manager) pruneSessionsLocked(protected string) []*Service {
@@ -466,11 +538,11 @@ func (m *Manager) pruneSessionsLocked(protected string) []*Service {
 	for limit >= 0 && len(m.sessions) > limit {
 		var candidate string
 		var oldest uint64
-		for sessionID := range m.sessions {
-			if sessionID == protected || m.active[sessionID] != "" {
+		for sessionID, entry := range m.sessions {
+			if sessionID == protected || entry.users != 0 || m.active[sessionID] != "" {
 				continue
 			}
-			access := m.sessionAccess[sessionID]
+			access := entry.lastAccess
 			if candidate == "" || access < oldest {
 				candidate = sessionID
 				oldest = access
@@ -479,7 +551,8 @@ func (m *Manager) pruneSessionsLocked(protected string) []*Service {
 		if candidate == "" {
 			return evicted
 		}
-		evicted = append(evicted, m.detachIdleSessionLocked(candidate, m.sessions[candidate]))
+		_, service := m.invalidateIdleSessionLocked(candidate, m.sessions[candidate].service, false)
+		evicted = append(evicted, service)
 	}
 	return evicted
 }

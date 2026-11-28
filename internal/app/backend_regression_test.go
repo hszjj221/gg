@@ -55,7 +55,7 @@ func TestConcurrentOpenPreservesActiveConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	registered, ok := st.manager.Get(snap.SessionID)
-	if !ok || !st.manager.retireIdleSession(snap.SessionID, registered) {
+	if !ok || !st.manager.retireIdleSession(snap.SessionID, registered, false) {
 		t.Fatal("could not retire the seeded session")
 	}
 	repo := &reviewBlockingRepository{Repository: rt.repository, firstLoaded: make(chan struct{}), secondLoaded: make(chan struct{}), releaseSecond: make(chan struct{})}

@@ -1,6 +1,9 @@
 package app
 
 import (
+	"context"
+	"errors"
+	"sync"
 	"testing"
 
 	"github.com/hszjj221/gg/internal/config"
@@ -28,6 +31,36 @@ func TestServiceOwnsBrowserPool(t *testing.T) {
 	}
 }
 
+func TestManagerCloseWaitsForConversationAccess(t *testing.T) {
+	manager := NewManager()
+	t.Cleanup(func() { _ = manager.Close(context.Background()) })
+	id := addRuntimeService(t, manager, &runtimeProvider{})
+	access, err := manager.getSession(id, true)
+	if err != nil || access.service == nil {
+		t.Fatalf("could not acquire the conversation: %v", err)
+	}
+	release := sync.OnceFunc(access.release)
+	defer release()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := manager.Close(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("shutdown did not wait for the retained conversation: %v", err)
+	}
+	if access.service.closed.Load() {
+		t.Fatal("shutdown closed the retained conversation")
+	}
+	if next, err := manager.getSession(id, true); err == nil {
+		if next.release != nil {
+			next.release()
+		}
+		t.Fatal("shutdown accepted a new user")
+	}
+	release()
+	if err := manager.Close(t.Context()); err != nil || !access.service.closed.Load() {
+		t.Fatalf("shutdown did not close the released conversation: %v", err)
+	}
+}
+
 // TestDefaultToolsReusesServicePool ensures both defaultTools call sites
 // (per-turn runner construction and /context token estimation) receive the
 // Service-scoped pool. Passing a distinct pool must not change which pool
@@ -52,7 +85,7 @@ func TestManagerRetireIdleSession(t *testing.T) {
 	if !ok {
 		t.Fatal("service should be registered")
 	}
-	if !manager.retireIdleSession(sessionID, service) {
+	if !manager.retireIdleSession(sessionID, service, false) {
 		t.Fatal("retirement should succeed with no active run")
 	}
 	if _, ok := manager.Get(sessionID); ok {
