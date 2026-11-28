@@ -30,6 +30,7 @@ const vite = await createServer({
 });
 const { App } = await vite.ssrLoadModule('/src/App.tsx');
 const { Markdown } = await vite.ssrLoadModule('/src/Markdown.tsx');
+const { HttpTransport, RPCError } = await vite.ssrLoadModule('/src/transport.ts');
 const originalFetch = globalThis.fetch;
 let root;
 let fixture;
@@ -698,4 +699,138 @@ test('An expired run stream restores the session and resumes at the retained eve
   assert.match(document.body.textContent, /Persisted final reply/);
   assert.equal(document.querySelector('.composer.is-running'), null);
   assert.equal(document.querySelector('.approval-card'), null);
+});
+
+function runEventFrame(type, sequence, runId = 'run1') {
+  return new TextEncoder().encode('event: event\ndata: ' + JSON.stringify({ type, sequence, runId }) + '\n\n');
+}
+
+test('Run stream surfaces event callback failures without reconnecting', async () => {
+  const failure = new Error('event consumer failed');
+  let requests = 0;
+  let cancelled = false;
+  globalThis.fetch = async () => {
+    if (++requests > 1) return new Response('', { status: 401 });
+    return new Response(new ReadableStream({
+      start(controller) { controller.enqueue(runEventFrame('run_started', 1)); },
+      cancel() { cancelled = true; },
+    }));
+  };
+  const transport = new HttpTransport('http://fixture.test', 'token');
+
+  await assert.rejects(
+    transport.watchRun('run1', 0, () => { throw failure; }, AbortSignal.timeout(2_000)),
+    (error) => error === failure,
+  );
+  assert.equal(requests, 1);
+  assert.equal(cancelled, true);
+});
+
+test('Run stream rejects an invalid event sequence before delivering it', async () => {
+  const events = [];
+  let cancelled = false;
+  globalThis.fetch = async () => new Response(new ReadableStream({
+    start(controller) { controller.enqueue(runEventFrame('run_completed', 'invalid')); },
+    cancel() { cancelled = true; },
+  }));
+  const transport = new HttpTransport('http://fixture.test', 'token');
+
+  await assert.rejects(
+    transport.watchRun('run1', 0, (event) => events.push(event), AbortSignal.timeout(2_000)),
+    (error) => error instanceof RPCError && error.code === 'protocol_error',
+  );
+  assert.deepEqual(events, []);
+  assert.equal(cancelled, true);
+});
+
+test('Run stream resumes after the last delivered event when the body disconnects', async () => {
+  let disconnect;
+  const requests = [];
+  globalThis.fetch = async (url) => {
+    requests.push(new URL(url).searchParams.get('after'));
+    if (requests.length > 1) return new Response(runEventFrame('run_completed', 2));
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(runEventFrame('run_started', 1));
+        disconnect = () => controller.error(new Error('connection lost'));
+      },
+    }));
+  };
+  const transport = new HttpTransport('http://fixture.test', 'token');
+  const events = [];
+  const cursor = await transport.watchRun('run1', 0, (event) => {
+    events.push(event.sequence);
+    if (event.sequence === 1) disconnect();
+  }, AbortSignal.timeout(2_000));
+
+  assert.equal(cursor, 2);
+  assert.deepEqual(events, [1, 2]);
+  assert.deepEqual(requests, ['0', '1']);
+});
+
+test('Run stream keeps validated sequence and terminal state if a callback edits the event', async () => {
+  let requests = 0;
+  globalThis.fetch = async (url) => {
+    requests++;
+    return String(url).endsWith('/rpc') ? response({ done: true }) : new Response(runEventFrame('run_completed', 5));
+  };
+  const transport = new HttpTransport('http://fixture.test', 'token');
+  const cursor = await transport.watchRun('run1', 0, (event) => {
+    event.sequence = NaN;
+    event.type = 'run_started';
+  }, AbortSignal.timeout(2_000));
+
+  assert.equal(cursor, 5);
+  assert.equal(requests, 1);
+});
+
+test('Run stream reports an event error even while body cancellation is pending', async (t) => {
+  let finishCancelling;
+  const cancellation = new Promise((resolve) => { finishCancelling = resolve; });
+  t.after(finishCancelling);
+  globalThis.fetch = async () => new Response(new ReadableStream({
+    start(controller) { controller.enqueue(runEventFrame('run_completed', 'invalid')); },
+    cancel() { return cancellation; },
+  }));
+  const transport = new HttpTransport('http://fixture.test', 'token');
+
+  // If cleanup gates this rejection, resolve it after the assertion fails.
+  const timeout = new AbortController();
+  let timer;
+  try {
+    const bounded = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('body cancellation blocked the event error')), 500);
+    });
+    await assert.rejects(
+      Promise.race([transport.watchRun('run1', 0, () => {}, timeout.signal), bounded]),
+      (error) => error instanceof RPCError && error.code === 'protocol_error',
+    );
+  } finally {
+    clearTimeout(timer);
+    timeout.abort();
+  }
+});
+
+test('Run stream rejects events for a different run before advancing the cursor', async () => {
+  globalThis.fetch = async () => new Response(runEventFrame('run_completed', 1, 'other-run'));
+  const transport = new HttpTransport('http://fixture.test', 'token');
+  const events = [];
+  await assert.rejects(
+    transport.watchRun('run1', 0, (event) => events.push(event), AbortSignal.timeout(2_000)),
+    (error) => error instanceof RPCError && error.code === 'protocol_error',
+  );
+  assert.deepEqual(events, []);
+});
+
+test('Run stream rejects a blank event type before delivery', async () => {
+  globalThis.fetch = async (url) => String(url).endsWith('/rpc')
+    ? response({ done: true })
+    : new Response(runEventFrame('  ', 1));
+  const transport = new HttpTransport('http://fixture.test', 'token');
+  const events = [];
+  await assert.rejects(
+    transport.watchRun('run1', 0, (event) => events.push(event), AbortSignal.timeout(2_000)),
+    (error) => error instanceof RPCError && error.code === 'protocol_error',
+  );
+  assert.deepEqual(events, []);
 });

@@ -14,6 +14,12 @@ export class RPCError extends Error {
   }
 }
 
+class EventCallbackError extends Error {
+  constructor(cause: unknown) {
+    super('Run event callback failed', { cause });
+  }
+}
+
 type ErrorPayload = { code?: number; message?: string; data?: { code?: string; retryable?: boolean } };
 
 function decodeRPCError(error: ErrorPayload, fallbackMessage: string): RPCError {
@@ -64,13 +70,19 @@ export class HttpTransport implements Transport {
       const cursorBeforeConnect = after;
       try {
         const terminal = await this.consumeRunStream(runId, after, signal, (event) => {
-          after = Math.max(after, event.sequence);
-          onEvent(event);
+          const sequence = event.sequence;
+          try {
+            onEvent(event);
+          } catch (cause) {
+            throw new EventCallbackError(cause);
+          }
+          after = Math.max(after, sequence);
         });
         if (terminal) return after;
         const status = await this.call<RunStatus>('run.get', { runId });
         if (status.done) return after;
       } catch (cause) {
+        if (cause instanceof EventCallbackError) throw cause.cause;
         if (signal.aborted || isAbortError(cause)) throw abortError();
         if (cause instanceof RPCError) throw cause;
       }
@@ -89,6 +101,7 @@ export class HttpTransport implements Transport {
   ): Promise<boolean> {
     const base = this.endpoint.replace(/\/$/, '');
     const query = new URLSearchParams({ runId, after: String(afterSequence) });
+    const expectedRunId = runId.trim();
     const response = await fetch(`${base}/events?${query}`, {
       headers: {
         Accept: 'text/event-stream',
@@ -114,19 +127,20 @@ export class HttpTransport implements Transport {
         while (boundary) {
           const frame = buffer.slice(0, boundary.index);
           buffer = buffer.slice(boundary.index + boundary.length);
-          const event = parseSSEFrame(frame);
+          const event = parseSSEFrame(frame, expectedRunId);
           if (event) {
+            const terminal = isTerminalEvent(event);
             onEvent(event);
-            if (isTerminalEvent(event)) {
-              await reader.cancel();
-              return true;
-            }
+            if (terminal) return true;
           }
           boundary = findSSEBoundary(buffer);
         }
         if (done) return false;
       }
     } finally {
+      // Closing the body also ends a pending HTTP stream when parsing or
+      // delivery fails. Cleanup preserves the original stream outcome.
+      void reader.cancel().catch(() => {});
       reader.releaseLock();
     }
   }
@@ -227,7 +241,7 @@ function findSSEBoundary(buffer: string): { index: number; length: number } | nu
   return match ? { index: match.index, length: match[0].length } : null;
 }
 
-function parseSSEFrame(frame: string): RunEvent | null {
+function parseSSEFrame(frame: string, runId: string): RunEvent | null {
   let eventType = 'message';
   const data: string[] = [];
   for (const line of frame.split(/\r?\n/)) {
@@ -243,12 +257,23 @@ function parseSSEFrame(frame: string): RunEvent | null {
   try {
     payload = JSON.parse(data.join('\n'));
   } catch {
-    throw new RPCError('Server returned an invalid event', 'protocol_error');
+    throw invalidRunEvent();
   }
+  if (eventType !== 'event' && eventType !== 'error') return null;
+  if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) throw invalidRunEvent();
   if (eventType === 'error') {
     throw decodeRPCError(payload as ErrorPayload, 'Event stream failed');
   }
-  return eventType === 'event' ? (payload as RunEvent) : null;
+  const event = payload as Partial<RunEvent>;
+  if (event.runId !== runId || typeof event.type !== 'string' || !event.type.trim() ||
+      typeof event.sequence !== 'number' || !Number.isSafeInteger(event.sequence) || event.sequence <= 0) {
+    throw invalidRunEvent();
+  }
+  return event as RunEvent;
+}
+
+function invalidRunEvent() {
+  return new RPCError('Server returned an invalid event', 'protocol_error');
 }
 
 function isTerminalEvent(event: RunEvent) {
