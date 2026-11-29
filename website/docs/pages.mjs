@@ -9,3 +9,12 @@ export const docs = [
   { name: "telegram", zh: "Telegram", en: "Telegram" },
   { name: "diagnostics", zh: "诊断", en: "Diagnostics" },
 ];
+
+export const pages = [
+  { src: "README.zh-CN.md", dest: "index.md" },
+  { src: "README.md", dest: "en/index.md" },
+  ...docs.flatMap((doc) => [
+    { src: `docs/${doc.name}.zh-CN.md`, dest: `${doc.name}.md` },
+    { src: `docs/${doc.name}.md`, dest: `en/${doc.name}.md` },
+  ]),
+];
