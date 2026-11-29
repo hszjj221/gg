@@ -112,13 +112,23 @@ export function App() {
         const selected = items.find((item) => item.id === savedSessionID) || items[0];
         const snapshot = selected ? await client.openSession(selected.id) : null;
         if (connectGenerationRef.current !== generation) return;
-        const active = snapshot && client.supports('run.reattach') ? await client.activeRun(snapshot.sessionId) : null;
+        let active: RunStatus | null = null;
+        let warning = '';
+        if (snapshot && client.supports('run.reattach')) {
+          try {
+            active = await client.activeRun(snapshot.sessionId);
+          } catch (cause) {
+            if (!(cause instanceof RPCError) || cause.code !== 'active_run_timeout') throw cause;
+            warning = cause.message;
+          }
+        }
         if (connectGenerationRef.current !== generation) return;
 
         setSessions(items);
         setWorkspace(label);
         setCurrent(snapshot);
         setAPI(client);
+        if (warning) setError(warning);
         if (snapshot) {
           sessionStorage.setItem('gg.sessionId', snapshot.sessionId);
           if (active) void attachRun(client, snapshot.sessionId, active);

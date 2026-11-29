@@ -56,6 +56,7 @@ beforeEach(() => {
     capabilities: [],
     protocolVersion: '1.5',
     activeRun: null,
+    hangActiveRun: false,
     sessionListResponses: [],
     sessions: ['一', '二'].map((suffix, index) => ({
       sessionId: `s${index + 1}`,
@@ -114,6 +115,12 @@ beforeEach(() => {
         session.sessionName = params.name;
         return response(session);
       case 'run.active':
+        if (fixture.hangActiveRun) {
+          fixture.activeRunSignal = options.signal;
+          return new Promise((_, reject) => {
+            options.signal?.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+          });
+        }
         return response(await fixture.activeRun);
       case 'run.start':
         if (fixture.failStart)
@@ -340,6 +347,27 @@ test('A superseded sidebar error cannot mask a successful refresh', async () => 
   await act(async () => failOldList(new Error('Obsolete list failure')));
   assert.ok(!document.body.textContent.includes('Obsolete list failure'));
 });
+
+for (const client of ['Web', 'Electron']) {
+  test(`A timed-out active-run lookup leaves the ${client} workspace usable`, async (t) => {
+    const deadline = new AbortController();
+    t.mock.method(AbortSignal, 'timeout', () => deadline.signal);
+    if (client === 'Electron') {
+      window.ggDesktop = { getConnection: async () => ({ endpoint: '', token: 'unit-test-token', workspace: 'Local' }) };
+    }
+    fixture.capabilities = ['run.reattach'];
+    fixture.hangActiveRun = true;
+
+    await act(async () => root.render(createElement(App)));
+    assert.ok(fixture.calls.some(({ method }) => method === 'run.active'));
+    await act(async () => deadline.abort(new DOMException('Timed out', 'TimeoutError')));
+
+    assert.equal(document.querySelector('.title-editor input')?.value, '会话一');
+    assert.equal(document.querySelector('.new-session-button')?.disabled, false);
+    assert.match(document.querySelector('[role="alert"]')?.textContent ?? '', /超时/);
+    assert.equal(fixture.activeRunSignal, deadline.signal);
+  });
+}
 
 test('An active session becomes interactive with its pending run approval', async () => {
   let finishActiveRun;

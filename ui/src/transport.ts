@@ -15,7 +15,7 @@ export class RPCError extends Error {
 }
 
 export interface Transport {
-  call<T>(method: string, params?: Record<string, unknown>): Promise<T>;
+  call<T>(method: string, params?: Record<string, unknown>, signal?: AbortSignal): Promise<T>;
   workspaceLabel(): Promise<string>;
   watchRun(runId: string, afterSequence: number, onEvent: (event: RunEvent) => void, signal: AbortSignal): Promise<number>;
 }
@@ -27,9 +27,10 @@ export class HttpTransport implements Transport {
     private readonly label?: string,
   ) {}
 
-  async call<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+  async call<T>(method: string, params: Record<string, unknown> = {}, signal?: AbortSignal): Promise<T> {
     const response = await fetch(`${this.endpoint.replace(/\/$/, '')}/rpc`, {
       method: 'POST',
+      signal,
       headers: {
         Authorization: `Bearer ${this.token}`,
         'Content-Type': 'application/json',
@@ -185,8 +186,16 @@ export class API {
     return this.transport.call<RunStatus>('run.get', { runId });
   }
 
-  activeRun(sessionId: string) {
-    return this.transport.call<RunStatus | null>('run.active', { sessionId });
+  async activeRun(sessionId: string) {
+    const deadline = AbortSignal.timeout(5_000);
+    try {
+      return await this.transport.call<RunStatus | null>('run.active', { sessionId }, deadline);
+    } catch (cause) {
+      if (deadline.aborted) {
+        throw new RPCError('查询当前运行超时，暂时无法恢复运行状态。', 'active_run_timeout', true);
+      }
+      throw cause;
+    }
   }
 
   watchRun(runId: string, afterSequence: number, onEvent: (event: RunEvent) => void, signal: AbortSignal) {
