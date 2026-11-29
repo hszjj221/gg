@@ -2,6 +2,8 @@ package scheduler
 
 import (
 	"context"
+	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -81,5 +83,44 @@ func TestFailedTickPreservesExistingBusyClaim(t *testing.T) {
 	sched.mu.Unlock()
 	if !busy {
 		t.Fatal("existing executor lost its claim")
+	}
+}
+
+// Exercise the disk-publish failure through Store.Update independently of
+// the scheduler tests that verify how Tick handles a failed Update.
+func TestStoreUpdateReturnsJobPublishFailure(t *testing.T) {
+	store, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Add(Job{Name: "publish", Kind: KindCron, Schedule: "* * * * *", Prompt: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+
+	destination := store.jobsPath()
+	backup := destination + ".backup"
+	err = store.Update(func(jobs *[]Job) error {
+		(*jobs)[0].Enabled = false
+		// Replace the destination after Update has loaded it so the final
+		// rename, rather than reading jobs or writing the temp file, fails.
+		if err := os.Rename(destination, backup); err != nil {
+			return err
+		}
+		return os.Mkdir(destination, 0o700)
+	})
+	var renameError *os.LinkError
+	if !errors.As(err, &renameError) || renameError.Op != "rename" || renameError.New != destination {
+		t.Fatalf("expected jobs publish failure from Update, got %v", err)
+	}
+
+	if err := os.Remove(destination); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(backup, destination); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := store.List()
+	if err != nil || len(jobs) != 1 || !jobs[0].Enabled {
+		t.Fatalf("expected original enabled job after failed publish, got %+v, %v", jobs, err)
 	}
 }
