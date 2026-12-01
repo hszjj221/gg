@@ -644,3 +644,24 @@ func TestMediaClientConfigRequiresBaseURL(t *testing.T) {
 		t.Fatal("empty config should not produce a media client")
 	}
 }
+
+func TestResolveEmbedBaseURLPrecedence(t *testing.T) {
+	for _, tc := range []struct {
+		name, env, flag, want string
+	}{
+		{"chat default", "", "", "https://chat.example.test/v1"},
+		{"dedicated endpoint", "https://embed.example.test/v1", "", "https://embed.example.test/v1"},
+		{"flag override", "https://embed.example.test/v1", "https://flag.example.test/v1", "https://flag.example.test/v1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GG_EMBED_BASE_URL", tc.env)
+			cfg, err := Resolve(Options{HomeDir: t.TempDir(), BaseURL: "https://chat.example.test/v1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.ResolveEmbedBaseURL(tc.flag); got != tc.want {
+				t.Fatalf("embeddings endpoint = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

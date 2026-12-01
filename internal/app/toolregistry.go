@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"runtime"
-	"strings"
 	"sync"
 
 	"github.com/hszjj221/gg/internal/agent"
@@ -23,7 +22,7 @@ type ToolMemo struct {
 	mu               sync.Mutex
 	chromiumResolved bool
 	chromiumOK       bool
-	mediaKey         string
+	mediaConfig      media.Config
 	mediaClient      *media.Client
 	mcpConnector     *mcp.Connector
 }
@@ -43,33 +42,19 @@ func (m *ToolMemo) ChromiumOK() bool {
 	return m.chromiumOK
 }
 
-// MediaClient returns the shared media client, rebuilt only when its config
-// changes. Sharing matters: a fresh http.Client per turn would throw away
-// the connection pool and force new TLS handshakes on every image/TTS/STT
-// call.
-func (m *ToolMemo) MediaClient(cfg config.Config) *media.Client {
+// mediaClientFor reuses a client while its resolved configuration stays
+// the same, keeping the HTTP connection pool across turns.
+func (m *ToolMemo) mediaClientFor(cfg media.Config, enabled bool) *media.Client {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	baseURL := firstNonEmpty(cfg.MediaBaseURL, cfg.BaseURL)
-	if baseURL == "" {
+	if !enabled {
 		m.mediaClient = nil
-		m.mediaKey = ""
+		m.mediaConfig = media.Config{}
 		return nil
 	}
-	key := strings.Join([]string{baseURL,
-		firstNonEmpty(cfg.MediaAPIKey, cfg.APIKey),
-		cfg.MediaImageModel, cfg.MediaTTSModel, cfg.MediaSTTModel,
-		cfg.HomeDir,
-	}, "\x00")
-	mc, ok := cfg.MediaClientConfig()
-	if !ok {
-		m.mediaClient = nil
-		m.mediaKey = ""
-		return nil
-	}
-	if m.mediaClient == nil || m.mediaKey != key {
-		m.mediaKey = key
-		m.mediaClient = media.NewClient(mc)
+	if m.mediaClient == nil || m.mediaConfig != cfg {
+		m.mediaConfig = cfg
+		m.mediaClient = media.NewClient(cfg)
 	}
 	return m.mediaClient
 }
@@ -174,12 +159,9 @@ func buildKBTools(ctx context.Context, tc ToolContext) ([]agent.Tool, error) {
 	// The key resolves through Config.ResolveEmbedKey — the same chain
 	// `gg kb` uses — so CLI-built indexes are always queryable here.
 	embedKey := tc.Config.ResolveEmbedKey("")
-	embedBase := tc.Config.EmbedBaseURL
-	if embedBase == "" {
-		embedBase = tc.Config.BaseURL
-	}
+
 	return []agent.Tool{
-		tools.NewKBSearchTool(tc.Config.KBDir, embedKey, embedBase, tools.KBSearchOptions{}),
+		tools.NewKBSearchTool(tc.Config.KBDir, embedKey, tc.Config.ResolveEmbedBaseURL(""), tools.KBSearchOptions{}),
 	}, nil
 }
 

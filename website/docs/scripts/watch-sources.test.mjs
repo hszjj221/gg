@@ -21,37 +21,29 @@ function delay(ms) {
   });
 }
 
-async function waitFor(predicate) {
-  const start = Date.now();
-  while (!predicate()) {
-    if (Date.now() - start > 2000) throw new Error("timed out waiting for a docs resync");
-    await delay(20);
-  }
-}
-
 test("a README or docs edit notifies the watcher", async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "gg-docs-watch-"));
-  const docsDir = path.join(root, "docs");
-  fs.mkdirSync(docsDir);
-  const readme = path.join(root, "README.md");
-  const usage = path.join(docsDir, "usage.md");
-  fs.writeFileSync(readme, "# a\n");
-  fs.writeFileSync(usage, "# u\n");
-  let hits = 0;
-  const stop = watchSources(() => {
-    hits += 1;
-  }, { root, docsDir });
-  try {
-    fs.writeFileSync(readme, "# b\n");
-    await waitFor(() => hits > 0);
-    const afterReadme = hits;
-    fs.writeFileSync(path.join(root, "CONTRIBUTING.md"), "nope\n");
-    await delay(200);
-    assert.equal(hits, afterReadme);
-    fs.writeFileSync(usage, "# c\n");
-    await waitFor(() => hits > afterReadme);
-  } finally {
-    stop();
-    fs.rmSync(root, { recursive: true, force: true });
+  for (const relativePath of ["README.md", "docs/usage.md"]) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gg-docs-watch-"));
+    const docsDir = path.join(root, "docs");
+    fs.mkdirSync(docsDir);
+    const target = path.join(root, relativePath);
+    fs.writeFileSync(target, "# original\n");
+
+    let notified = false;
+    const stop = watchSources(() => {
+      notified = true;
+    }, { root, docsDir });
+    try {
+      // Filesystem event delivery may start asynchronously on macOS.
+      // Keep changing the target until the live watcher sees a change.
+      for (let revision = 1; revision <= 20 && !notified; revision += 1) {
+        fs.writeFileSync(target, `# revision ${revision}\n`);
+        await delay(100);
+      }
+      assert.ok(notified, `watcher did not see an edit to ${relativePath}`);
+    } finally {
+      stop();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   }
 });

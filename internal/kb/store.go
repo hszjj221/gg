@@ -7,8 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"time"
+
+	"github.com/hszjj221/gg/internal/atomicfile"
 )
 
 // Index is the on-disk knowledge base: chunk texts plus their vectors.
@@ -71,11 +72,7 @@ func (ix *Index) Save(kbDir string) error {
 	if err != nil {
 		return fmt.Errorf("kb: marshal index: %w", err)
 	}
-	tmp := filepath.Join(dir, "index.json.tmp")
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return fmt.Errorf("kb: write index: %w", err)
-	}
-	if err := os.Rename(tmp, IndexPath(kbDir, ix.Name)); err != nil {
+	if err := atomicfile.WritePrivate(IndexPath(kbDir, ix.Name), raw); err != nil {
 		return fmt.Errorf("kb: publish index: %w", err)
 	}
 	return nil
@@ -118,11 +115,17 @@ func NewIndex(name, model, embedBaseURL string, chunks []Chunk, vectors [][]floa
 		Name:         name,
 		Model:        model,
 		Dim:          dim,
-		EmbedBaseURL: strings.TrimRight(embedBaseURL, "/"),
+		EmbedBaseURL: normalizeEndpoint(embedBaseURL),
 		CreatedAt:    time.Now().Unix(),
 		Chunks:       chunks,
 		Vectors:      vectors,
 	}, nil
+}
+
+// MatchesEndpoint reports whether baseURL can query this index. Legacy
+// indexes without a recorded endpoint accept the configured endpoint.
+func (ix *Index) MatchesEndpoint(baseURL string) bool {
+	return ix.EmbedBaseURL == "" || normalizeEndpoint(ix.EmbedBaseURL) == normalizeEndpoint(baseURL)
 }
 
 // Search returns the topK chunks ranked by cosine similarity to queryVec.

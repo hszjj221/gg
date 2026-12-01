@@ -38,14 +38,14 @@ type embedConfig struct {
 }
 
 func resolveEmbedConfig(cfg config.Config, args cli.Args) (embedConfig, error) {
-	// Precedence: explicit flag > dedicated embedding config > chat provider.
-	// The key goes through Config.ResolveEmbedKey so `gg kb` and the agent's
-	// kb_search tool resolve identically (explicit > credentials.json
-	// "embed" > GG_EMBED_API_KEY > chat provider key).
+	model := args.KBEmbedModel
+	if model == "" {
+		model = defaultEmbedModel
+	}
 	ec := embedConfig{
 		apiKey:  cfg.ResolveEmbedKey(args.KBEmbedKey),
-		baseURL: firstNonEmpty(args.KBEmbedBase, cfg.EmbedBaseURL, cfg.BaseURL),
-		model:   firstNonEmpty(args.KBEmbedModel, defaultEmbedModel),
+		baseURL: cfg.ResolveEmbedBaseURL(args.KBEmbedBase),
+		model:   model,
 	}
 	if ec.apiKey == "" {
 		return ec, fmt.Errorf("embeddings API key is required: pass --embed-api-key, set GG_EMBED_API_KEY, add an \"embed\" entry to ~/.gg/credentials.json, or configure the chat provider key")
@@ -61,7 +61,7 @@ func resolveEmbedConfig(cfg config.Config, args cli.Args) (embedConfig, error) {
 // endpoint fails outright or, worse, returns vectors from an incompatible
 // model that silently corrupt rankings.
 func checkEmbedEndpoint(ix *kb.Index, baseURL string) error {
-	if ix.EmbedBaseURL != "" && !kb.SameEndpoint(ix.EmbedBaseURL, baseURL) {
+	if !ix.MatchesEndpoint(baseURL) {
 		return fmt.Errorf("embeddings endpoint mismatch: index was built with %s, but the current endpoint is %s; set GG_EMBED_BASE_URL=%s (and GG_EMBED_API_KEY) or rebuild the index",
 			ix.EmbedBaseURL, baseURL, ix.EmbedBaseURL)
 	}
@@ -73,15 +73,6 @@ func checkEmbedEndpoint(ix *kb.Index, baseURL string) error {
 // agent's later kb_search queries (which resolve without the flag).
 func embedKeyEphemeral(cfg config.Config, args cli.Args) bool {
 	return args.KBEmbedKey != "" && cfg.ResolveEmbedKey("") == ""
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 func kbName(args cli.Args) string {

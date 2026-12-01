@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { API, HttpTransport, protocolVersion, RPCError } from './transport';
+import { API, HttpTransport, RPCError } from './transport';
 import { ArtifactsPane } from './Artifacts';
 import { Icon, type IconName } from './Icons';
 import { Markdown } from './Markdown';
@@ -59,6 +59,7 @@ export function App() {
   const watchAbortRef = useRef<AbortController | null>(null);
   const watchGenerationRef = useRef(0);
   const connectGenerationRef = useRef(0);
+  const sessionListRequestRef = useRef(0);
 
   const connected = api !== null;
   const activePath = useMemo(
@@ -82,9 +83,15 @@ export function App() {
   const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
 
   const loadSessions = useCallback(async (client: API) => {
-    const items = await client.listSessions();
-    setSessions(items);
-    return items;
+    const generation = connectGenerationRef.current;
+    const request = ++sessionListRequestRef.current;
+    const isCurrent = () => generation === connectGenerationRef.current && request === sessionListRequestRef.current;
+    try {
+      const items = await client.listSessions();
+      if (isCurrent()) setSessions(items);
+    } catch (cause) {
+      if (isCurrent()) throw cause;
+    }
   }, []);
 
   const connect = useCallback(
@@ -95,29 +102,36 @@ export function App() {
       watchGenerationRef.current += 1;
       setError('');
       try {
-        const [items, label, info] = await Promise.all([
-          loadSessions(client),
+        const [items, label] = await Promise.all([
+          client.listSessions(),
           client.transport.workspaceLabel(),
-          client.systemInfo(),
+          client.negotiate(),
         ]);
         if (connectGenerationRef.current !== generation) return;
-        if (info.protocolVersion.split('.')[0] !== protocolVersion.split('.')[0]) {
-          throw new Error(`协议版本不兼容：客户端 ${protocolVersion}，服务端 ${info.protocolVersion}`);
-        }
-        client.setCapabilities(info.capabilities);
-        setAPI(client);
-        setWorkspace(label);
         const savedSessionID = sessionStorage.getItem('gg.sessionId');
         const selected = items.find((item) => item.id === savedSessionID) || items[0];
-        if (selected) {
-          const snapshot = await client.openSession(selected.id);
-          if (connectGenerationRef.current !== generation) return;
-          setCurrent(snapshot);
+        const snapshot = selected ? await client.openSession(selected.id) : null;
+        if (connectGenerationRef.current !== generation) return;
+        let active: RunStatus | null = null;
+        let warning = '';
+        if (snapshot && client.supports('run.reattach')) {
+          try {
+            active = await client.activeRun(snapshot.sessionId);
+          } catch (cause) {
+            if (!(cause instanceof RPCError) || cause.code !== 'active_run_timeout') throw cause;
+            warning = cause.message;
+          }
+        }
+        if (connectGenerationRef.current !== generation) return;
+
+        setSessions(items);
+        setWorkspace(label);
+        setCurrent(snapshot);
+        setAPI(client);
+        if (warning) setError(warning);
+        if (snapshot) {
           sessionStorage.setItem('gg.sessionId', snapshot.sessionId);
-          const active = client.supports('run.reattach') ? await client.activeRun(snapshot.sessionId) : null;
-          if (active && connectGenerationRef.current === generation) void attachRun(client, snapshot.sessionId, active);
-        } else {
-          setCurrent(null);
+          if (active) void attachRun(client, snapshot.sessionId, active);
         }
       } catch (cause) {
         if (connectGenerationRef.current === generation) {
@@ -128,7 +142,7 @@ export function App() {
         if (connectGenerationRef.current === generation) setConnecting(false);
       }
     },
-    [loadSessions],
+    [],
   );
 
   useEffect(() => {
@@ -137,15 +151,18 @@ export function App() {
       if (savedToken) void connect(new API(new HttpTransport(sessionStorage.getItem('gg.endpoint') || '', savedToken)));
       return;
     }
+    let canceled = false;
     void (async () => {
       try {
         const conn = await window.ggDesktop?.getConnection();
+        if (canceled) return;
         if (!conn) throw new Error('Electron bridge is unavailable');
         await connect(new API(new HttpTransport(conn.endpoint, conn.token, conn.workspace)));
       } catch (cause) {
-        setError(errorMessage(cause));
+        if (!canceled) setError(errorMessage(cause));
       }
     })();
+    return () => { canceled = true; };
   }, [connect, desktop]);
 
   useEffect(

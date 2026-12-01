@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { createServer } from 'vite';
 import react from '@vitejs/plugin-react';
-import { act, createElement } from 'react';
+import { StrictMode, act, createElement } from 'react';
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', {
   url: 'http://gg.test',
@@ -52,6 +52,12 @@ beforeEach(() => {
     failStart: false,
     pendingSteer: null,
     pendingRename: null,
+    pendingOpen: null,
+    capabilities: [],
+    protocolVersion: '1.5',
+    activeRun: null,
+    hangActiveRun: false,
+    sessionListResponses: [],
     sessions: ['一', '二'].map((suffix, index) => ({
       sessionId: `s${index + 1}`,
       sessionName: `会话${suffix}`,
@@ -76,8 +82,9 @@ beforeEach(() => {
     const session = fixture.sessions.find((item) => item.sessionId === params.sessionId);
     switch (method) {
       case 'system.info':
-        return response({ protocolVersion: '1.5', capabilities: [] });
+        return response({ protocolVersion: fixture.protocolVersion, capabilities: fixture.capabilities });
       case 'session.list':
+        if (fixture.sessionListResponses.length) return response(await fixture.sessionListResponses.shift());
         return response(
           fixture.sessions.map((item) => ({
             id: item.sessionId,
@@ -88,6 +95,8 @@ beforeEach(() => {
           })),
         );
       case 'session.open':
+        if (fixture.pendingOpen) await fixture.pendingOpen;
+        return response(session);
       case 'session.get':
         return response(session);
       case 'session.create': {
@@ -105,6 +114,14 @@ beforeEach(() => {
         if (fixture.pendingRename) await fixture.pendingRename;
         session.sessionName = params.name;
         return response(session);
+      case 'run.active':
+        if (fixture.hangActiveRun) {
+          fixture.activeRunSignal = options.signal;
+          return new Promise((_, reject) => {
+            options.signal?.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+          });
+        }
+        return response(await fixture.activeRun);
       case 'run.start':
         if (fixture.failStart)
           return new Response(
@@ -236,6 +253,137 @@ test('Web Markdown links retain normal browser navigation', async () => {
     new window.MouseEvent('click', { bubbles: true, cancelable: true }),
   ));
   assert.equal(preventedByMarkdown, false);
+});
+
+test('An incompatible RPC major version leaves the connect form available', async () => {
+  fixture.protocolVersion = '2.0';
+  await act(async () => root.render(createElement(App)));
+
+  assert.match(document.querySelector('[role="alert"]').textContent, /协议版本不兼容/);
+  assert.ok(!document.querySelector('.new-session-button'));
+  assert.equal(document.querySelector('.connect-submit').disabled, false);
+});
+
+test('A superseded connection cannot overwrite the session list', async () => {
+  let finishOldList;
+  fixture.sessionListResponses.push(new Promise((resolve) => { finishOldList = resolve; }));
+
+  await act(async () => root.render(createElement(StrictMode, null, createElement(App))));
+  assert.ok(sessionButton('会话二'));
+  assert.equal(fixture.calls.filter(({ method }) => method === 'session.list').length, 2);
+
+  await act(async () => finishOldList([
+    { id: 'obsolete', name: 'Old list', preview: '', messageCount: 0, updatedAt: '2026-10-04T00:00:00Z' },
+  ]));
+  assert.ok(sessionButton('会话二'));
+  assert.equal(sessionButton('Old list'), undefined);
+});
+
+test('A connection becomes interactive after its initial session opens', async () => {
+  let finishOpen;
+  fixture.pendingOpen = new Promise((resolve) => { finishOpen = resolve; });
+
+  await act(async () => root.render(createElement(App)));
+  assert.ok(fixture.calls.some(({ method }) => method === 'session.open'));
+  assert.ok(!document.querySelector('.new-session-button'));
+
+  await act(async () => finishOpen());
+  assert.ok(document.querySelector('.new-session-button'));
+  assert.equal(document.querySelector('.title-editor input').value, '会话一');
+});
+
+test('A superseded desktop bridge response cannot initiate a connection', async () => {
+  let finishOldBridge;
+  const firstConnection = new Promise((resolve) => { finishOldBridge = resolve; });
+  const desktopConnection = { endpoint: '', token: 'unit-test-token', workspace: 'Local' };
+  let bridgeCalls = 0;
+  window.ggDesktop = {
+    getConnection: () => ++bridgeCalls === 1 ? firstConnection : Promise.resolve(desktopConnection),
+  };
+
+  await act(async () => root.render(createElement(StrictMode, null, createElement(App))));
+  assert.equal(bridgeCalls, 2);
+  assert.ok(sessionButton('会话一'));
+  await act(async () => finishOldBridge(desktopConnection));
+  assert.equal(fixture.calls.filter(({ method }) => method === 'system.info').length, 1);
+});
+
+test('An older sidebar refresh cannot undo a newer rename in the list', async () => {
+  await mountApp();
+  let finishOldList;
+  fixture.sessionListResponses.push(new Promise((resolve) => { finishOldList = resolve; }));
+  const title = document.querySelector('.title-editor input');
+
+  await act(async () => title.focus());
+  await input(title, 'First name');
+  await act(async () => title.blur());
+  await act(async () => title.focus());
+  await input(title, 'Newest name');
+  await act(async () => title.blur());
+  assert.ok(sessionButton('Newest name'));
+
+  await act(async () => finishOldList([
+    { id: 's1', name: 'First name', preview: '', messageCount: 0, updatedAt: '2026-10-04T00:00:00Z' },
+  ]));
+  assert.ok(sessionButton('Newest name'));
+  assert.equal(sessionButton('First name'), undefined);
+});
+
+test('A superseded sidebar error cannot mask a successful refresh', async () => {
+  await mountApp();
+  let failOldList;
+  fixture.sessionListResponses.push(new Promise((_, reject) => { failOldList = reject; }));
+  const title = document.querySelector('.title-editor input');
+
+  await act(async () => title.focus());
+  await input(title, 'First session renamed');
+  await act(async () => title.blur());
+  await click(sessionButton('会话二'));
+  await act(async () => title.focus());
+  await input(title, 'Second session renamed');
+  await act(async () => title.blur());
+  assert.ok(sessionButton('Second session renamed'));
+
+  await act(async () => failOldList(new Error('Obsolete list failure')));
+  assert.ok(!document.body.textContent.includes('Obsolete list failure'));
+});
+
+for (const client of ['Web', 'Electron']) {
+  test(`A timed-out active-run lookup leaves the ${client} workspace usable`, async (t) => {
+    const deadline = new AbortController();
+    t.mock.method(AbortSignal, 'timeout', () => deadline.signal);
+    if (client === 'Electron') {
+      window.ggDesktop = { getConnection: async () => ({ endpoint: '', token: 'unit-test-token', workspace: 'Local' }) };
+    }
+    fixture.capabilities = ['run.reattach'];
+    fixture.hangActiveRun = true;
+
+    await act(async () => root.render(createElement(App)));
+    assert.ok(fixture.calls.some(({ method }) => method === 'run.active'));
+    await act(async () => deadline.abort(new DOMException('Timed out', 'TimeoutError')));
+
+    assert.equal(document.querySelector('.title-editor input')?.value, '会话一');
+    assert.equal(document.querySelector('.new-session-button')?.disabled, false);
+    assert.match(document.querySelector('[role="alert"]')?.textContent ?? '', /超时/);
+    assert.equal(fixture.activeRunSignal, deadline.signal);
+  });
+}
+
+test('An active session becomes interactive with its pending run approval', async () => {
+  let finishActiveRun;
+  fixture.capabilities = ['run.reattach'];
+  fixture.activeRun = new Promise((resolve) => { finishActiveRun = resolve; });
+
+  await act(async () => root.render(createElement(App)));
+  assert.ok(fixture.calls.some(({ method }) => method === 'run.active'));
+  assert.ok(!document.querySelector('.new-session-button'));
+
+  await act(async () => finishActiveRun({
+    id: 'run1', sessionId: 's1', done: false, startedAt: Date.now(), firstSequence: 1, lastSequence: 1,
+    pendingApprovals: [{ id: 'approval1', request: { toolName: 'write', summary: 'Pending test approval' } }],
+  }));
+  assert.match(document.querySelector('.approval-card').textContent, /Pending test approval/);
+  assert.equal(document.querySelector('.new-session-button').disabled, true);
 });
 
 test('A title blur saves without swallowing navigation or replacing the destination on completion', async () => {

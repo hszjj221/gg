@@ -14,7 +14,7 @@ First-party implementation status and later candidates are:
 
 - **Connectors**: Google is the C1 pilot, registered through the SPI; OAuth/API code remains in `internal/connector/google`.
 - **Browser** and **media**: C3 registers dedicated ToolProviders through `app` adapters; implementations and tool wrappers remain in their existing packages.
-- **Telegram channel** and **proactive delivery policy**: C3 reuses the daemon's Telegram factory and adds an app-side proactive policy factory. A generalized channel/policy SPI is deferred.
+- **Telegram channel** and **proactive delivery policy**: The daemon owns the Telegram factory. CLI and scheduler delivery use the concrete proactive policy directly. A generalized channel/policy SPI is deferred.
 - **Artifact/library**, optionally later if reducing binary size becomes a concrete requirement. An enable list alone cannot remove their linked code.
 
 C0 listed candidates; C1 keeps the SPI in `app` to avoid moving shared host dependencies. C3 extends that registration seam without relocating implementation packages. No phase authorizes a bulk directory move.
@@ -87,9 +87,9 @@ First-party packages ship and migrate with a gg release. There is no separate in
 
 [`newTelegramChannel`](../internal/daemon/telegram.go) already provides the smallest channel factory, so C3 retains it rather than introducing another wrapper. It maps host configuration, the shared runtime, logger, allowlist, and optional voice client into `telegram.New`, then adapts the bot to daemon `Channel`. Core still constructs every configured channel before launching any, fails startup on construction errors, supervises runtime errors/panics, and owns cancellation and worker draining. Telegram's bot, update/voice handling, storage paths, and approval path remain unchanged.
 
-[`app.NewProactivePolicy`](../internal/app/proactiveplugin.go) constructs and validates the existing concrete `proactive.Policy` for the CLI demo. Policy decisions stay in `internal/proactive`; CLI flag parsing, local output/candidate storage, and the existing approver remain host-owned. Construction adds no I/O or background work. Coding stays quiet; personal quiet hours, note candidates, zero notifications, and draft/send denial without a human or grant remain unchanged.
+C3 introduced the app-side proactive factory. The CLI now constructs and validates [`proactive.Policy`](../internal/proactive/policy.go) at the call site. The demo and digest share [`CheckApprovalBrakes`](../internal/proactive/brakes.go) for sample Gmail requests and keep their own approval and output policies. The session runtime does not participate in local digest delivery.
 
-This lands ToolProvider adapters and concrete channel/policy factory seams only. A generalized Channel/Policy SPI, broader dependency inversion, package relocation, and artifact/library extraction are deferred; they are not needed to establish ownership in this PR. There is no new profile default, live trigger, installer, or third-party channel market. C4 remains later work.
+Generalized Channel/Policy SPI, broader dependency inversion, package relocation, and artifact/library extraction remain deferred. C4 covers later external ecosystem work.
 
 ## Profiles and coding compatibility
 
@@ -126,7 +126,7 @@ The following inventory covers all **29 top-level directories** under `internal/
 | Top-level package | Classification | Ownership / later boundary |
 | --- | --- | --- |
 | `internal/agent` | Core | Agent/provider/tool contracts, loop, execution, approval requests, and consequence routing. |
-| `internal/app` | Core | Session use cases, runs, prompt assembly, registry host, resource ownership, and shared authorization integration; Google/browser/media registration adapters and the proactive factory delegate to existing implementations. |
+| `internal/app` | Core | Session use cases, runs, prompt assembly, registry host, resource ownership, and shared authorization integration; Google/browser/media registration adapters delegate to existing implementations. |
 | `internal/artifact` | First-party plugin (candidate) | Optional later extraction of versioned deliverables and publishing support if binary-size work is justified; preserve publish consistency and storage behavior. |
 | `internal/bootstrap` | Core | Shared dependency construction for CLI and daemon. |
 | `internal/browser` | First-party plugin (candidate) | Chromium/CDP implementation; C3 registration lives in `app/browserplugin.go`, preserving navigation approval and existing SSRF boundaries. |
@@ -142,7 +142,7 @@ The following inventory covers all **29 top-level directories** under `internal/
 | `internal/mcp` | Adapter/surface | External MCP connection, schema, and tool bridge. Core approval enforcement remains mandatory. |
 | `internal/media` | First-party plugin (candidate) | Image/speech/transcription clients and implementation; C3 registration lives in `app/mediaplugin.go`. |
 | `internal/memory` | Core | Memory storage contracts, scopes, migration, permissions, and retrieval. |
-| `internal/proactive` | First-party plugin (candidate) | Local delivery policy, constructed through C3's `app.NewProactivePolicy`; cannot grant authorization or replace memory-write gates. |
+| `internal/proactive` | First-party plugin (candidate) | Local delivery policy and shared sample approval checks for demo and digest delivery. |
 | `internal/provider` | Adapter/surface | Model-provider factory and nested protocol clients; `agent.Provider` and loop semantics remain Core contracts. |
 | `internal/runlog` | Core | Shared structured logging and run context. |
 | `internal/scheduler` | Core | Job definitions, durable store, firing loop, and unattended execution/approval contract. |
@@ -155,7 +155,7 @@ The following inventory covers all **29 top-level directories** under `internal/
 | `internal/userprofile` | Core | `USER.md` parsing, rendering, and storage contract. |
 | `internal/workspace` | Core | Workspace identity, roots, registry, and project instruction lookup. |
 
-This preserves the C0 package classification with registration status updated through C3; it is not a directory-move checklist. Google uses the Connector SPI, browser/media use ToolProvider adapters, and Telegram/proactive use concrete factories. `app`, `daemon`, and `tools` still import implementations directly; C3 does not claim full dependency inversion.
+This preserves the C0 package classification with registration status updated through C3; it is not a directory-move checklist. Google uses the Connector SPI, browser/media use ToolProvider adapters, and Telegram uses a concrete factory and proactive uses its concrete policy. `app`, `daemon`, and `tools` still import implementations directly; C3 does not claim full dependency inversion.
 
 ## Phased delivery and acceptance
 

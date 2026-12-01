@@ -107,8 +107,9 @@ func TestCreateSessionInWorkspaceWithProfile(t *testing.T) {
 func TestCreateSessionInWorkspaceRejectsInvalidProfile(t *testing.T) {
 	rt, _, _, repo := twoWorkspaceRuntime(t)
 	defer rt.Close(context.Background())
-	if _, err := rt.CreateSessionInWorkspaceWithProfile("invalid", "", "garbage"); err == nil {
-		t.Fatal("expected invalid profile error")
+	_, err := rt.CreateSessionInWorkspaceWithProfile("invalid", "", "garbage")
+	if code := appCode(t, err); code != "invalid_profile" {
+		t.Fatalf("profile error code = %q", code)
 	}
 	infos, err := repo.List(rt.DefaultWorkspace().Root)
 	if err != nil {

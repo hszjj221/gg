@@ -86,7 +86,7 @@ func (t KBSearchTool) Execute(ctx context.Context, raw json.RawMessage) ToolResu
 	if err != nil {
 		return errorResult(fmt.Errorf("kb_search: %v; build one with `gg kb index <dir>`", err))
 	}
-	if ix.EmbedBaseURL != "" && !kb.SameEndpoint(ix.EmbedBaseURL, t.baseURL) {
+	if !ix.MatchesEndpoint(t.baseURL) {
 		return errorResult(fmt.Errorf("kb_search: index was built with embeddings endpoint %s, but the agent is configured with %s; set GG_EMBED_BASE_URL=%s (and GG_EMBED_API_KEY) or rebuild the index",
 			ix.EmbedBaseURL, t.baseURL, ix.EmbedBaseURL))
 	}

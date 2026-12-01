@@ -2,7 +2,7 @@
 
 `gg` keeps product behavior in a reusable Go core and treats every interface as an adapter. The CLI, Web app, and Electron client therefore share session semantics, concurrency rules, approval handling, and tool execution.
 
-The [Core + first-party plugin plan](core-plugin.md) records the landed C0–C3 phases: ownership documentation (C0), Registry and Tool/Connector SPI with the Google pilot (C1), profile enable lists (C2), and in-tree browser/media adapters plus Telegram/proactive factories (C3). Go Core retains its approval/storage/protocol invariants and coding defaults; first-party plugins remain statically linked, and third-party capabilities remain MCP-first. Generalized Channel/Policy SPI and the C4 external ecosystem remain deferred and require a new project decision.
+The [Core + first-party plugin plan](core-plugin.md) records the landed C0–C3 phases: ownership documentation (C0), Registry and Tool/Connector SPI with the Google pilot (C1), profile enable lists (C2), and in-tree browser/media adapters and the Telegram and proactive delivery boundaries (C3). Go Core retains its approval/storage/protocol invariants and coding defaults; first-party plugins remain statically linked, and third-party capabilities remain MCP-first. Generalized Channel/Policy SPI and the C4 external ecosystem remain deferred and require a new project decision.
 
 ```mermaid
 flowchart LR
@@ -29,13 +29,14 @@ flowchart LR
 | `internal/transport/stdio` | Concurrent newline-delimited JSON-RPC for local child processes. |
 | `internal/transport/httpapi` | Bearer-protected RPC plus replayable SSE events for browser deployments. |
 | `internal/daemon` and `cmd/ggd` | Composition root for config, provider, repository, workspace, and transports. |
+| `internal/daemon/instance` | Local ownership of daemon channels via the `ggd.pid` lock. Shared by daemon startup and the CLI liveness probe. |
 | `internal/cliapp` | CLI composition only (one-shot prompts, line-based interactive mode, management commands). Business behavior delegates to `app.Service`. |
 | `internal/userprofile` | User profile (`~/.gg/USER.md`): load, parse, and render the "who you are" system block. |
 | `internal/memory` | Structured memory store (`~/.gg/memory/`): curated `MEMORY.md`, daily logs `YYYY-MM-DD.md`, `people/` and `groups/` notes, legacy `memory.md` migration, daily-log pruning, and keyword search. |
 | `internal/scheduler` | Cron/once job definitions, file-locked JSON store (`~/.gg/scheduler/`), the firing loop, and the unattended approval policy. The daemon provides the `Executor`; the core never imports the agent runtime except for the approver types. |
 | `internal/artifact` | Versioned agent-produced deliverables: `~/.gg/artifacts/<id>/` holds `artifact.json` plus immutable `v1.md`, `v2.md`, … Create/version/publish/remove; markdown and HTML types; owner-only permissions (0600 files, 0700 dir). Version allocation and publish marking are serialized with an flock on `artifacts.lock`. |
 | `internal/library` | The user's curated file collection (`~/.gg/library/`): flat files plus `index.json` (`id`, `name`, `source`, `size`, `added_at`). Accepts uploads (`Add`) and in-memory content (`AddBytes`, used by artifact publish). Mutations are serialized with an flock on `library.lock`; `index.json` is a reserved name and collisions are case-insensitive. |
-| `internal/filelock` | Cross-process exclusive file locking (flock) shared by the artifact and library stores; explicit error on platforms without flock. |
+| `internal/filelock` | Cross-process exclusive file locking (flock), with blocking store locks and a non-blocking daemon instance lock. Platforms without flock return an explicit error. |
 | `internal/connector` | Third-party connection framework: OAuth 2.0 authorization-code flow (localhost callback + PKCE, `state` CSRF check), token persistence (`~/.gg/connectors/<name>.json`, 0600, flock-serialized), on-demand refresh. |
 | `internal/connector/google` | First provider: Gmail (search/read/send) and Google Calendar (agenda/create) over plain `net/http`; auto-refresh transport with one 401 retry. Scopes: `gmail.readonly` + `gmail.send` + `calendar.events`. |
 | `internal/tools` | Builtin agent tool implementations, including the computer tools (`computer.go` plus per-OS backends `computer_linux.go` / `computer_darwin.go`; Windows and other Unixes get unsupported stubs). Trust boundary: tools run with the user's own OS privileges — any write or external side effect must implement `agent.ApprovalDescriber` so every call passes the approval pipeline. |
@@ -85,7 +86,7 @@ CLI `--profile personal` sets `Config.Profile`, selecting a personal identity, `
 1. **Store**: `~/.gg/scheduler/jobs.json` (definitions, written atomically via rename) and `runs.jsonl` (append-only run log, one JSON object per line). All `jobs.json` read-modify-write cycles are serialized with an `flock` on `jobs.lock` (Linux/macOS only), so the CLI and the daemon can edit jobs concurrently. Pure reads use `View` and never rewrite the file. State files are owner-only (`0600`, directory `0700`), matching session and memory persistence.
 2. **Loop**: the daemon runs `Scheduler.Run(ctx)` in the background (`ggd --no-scheduler` disables it). The wait for the next firing is capped at 30s so jobs added or resumed by the CLI while the loop sleeps are picked up promptly. Each tick advances a due job's persisted `NextRun` before dispatching its goroutine, so a long run can never make the loop spin on the same firing; a firing that arrives while the previous run is still in flight is recorded once as "skipped" and its `NextRun` advanced as well. A per-job in-memory guard still prevents overlapping executions. Transient store errors — including a failed startup reconciliation — are reported to the daemon's stderr and retried instead of killing the loop.
 3. **Execution**: every firing runs one agent turn in a fresh session (`scheduler/<name>-<timestamp>`) via `app.Runtime.StartTurnWithApprover`, so runs are auditable and resumable. The job's `Timeout` (default 10m) bounds the turn. A job records the workspace directory it was created from; the daemon only fires jobs whose workspace matches its own (jobs created before workspace tracking, with an empty value, fire anywhere).
-4. **Approval policy**: `scheduler.UnattendedApprover` denies every approval-gated tool by default; a job created with `--allow-all` opts in. Dangerous shell commands are denied even with `--allow-all`. This is injected explicitly — the scheduler never relies on a nil approver, which the runner would treat as "allow everything".
+4. **Approval policy.** Scheduled jobs use `scheduler.UnattendedApprover` explicitly. `--allow-all` opts in to ordinary approval-gated actions. Dangerous and confirm-risk actions still need a human, and asserted E/M/U follows the shared human-or-standing-grant policy.
 5. **Restart semantics**: cron jobs are rescheduled from the current time (missed firings are not caught up); a past-due once job that never ran fires once on daemon startup. The daemon writes `~/.gg/ggd.pid` so `gg job add` can warn when no daemon is alive to fire jobs.
 
 ## Daemon channels and supervision
@@ -231,7 +232,7 @@ The three layers, from most to least trusted:
 
 ## Security model
 
-Tool use runs as the user. Approval is the gate for writes and other side effects. A nil approver in the agent runner does not mean allow: it falls back to `agent.DefaultApprover`, which denies `dangerous` and `confirm` risks when no human can answer and lets ordinary and read-only calls run. The CLI passes an approver on purpose; its `--approval auto` no longer uses nil.
+Tool use runs as the user. Approval is the gate for writes and other side effects. The agent runner uses `agent.DefaultApprover` when no approver is supplied. It allows ordinary and read-only calls and denies asserted E/M/U consequences, dangerous or confirm-risk calls, and unrecognized risks. The CLI supplies its own approver in every mode.
 
 ### Approval modes
 
@@ -310,7 +311,7 @@ The probe runs once per process. Sandboxed commands use `shell -c` so a login pr
 
 Every PR is expected to arrive green and stay reviewable:
 
-- **CI**: the 6 checks (Go on ubuntu-latest and macos-latest, Web and Electron) must pass; `go vet ./...` runs in CI and must be clean.
+- **CI.** Go checks run via `make check` on Ubuntu and macOS. The Web/Electron and documentation builds have their own jobs.
 - **Race**: `go test -race` on all of `internal/...` (CI runs this on Linux).
 - **Format**: `gofmt -l` clean. Run `make check` locally before pushing — it runs format, vet, and the full test suite.
 - **New packages**: interfaces first, unit tests on the core paths, typed errors, doc comments on exported symbols.

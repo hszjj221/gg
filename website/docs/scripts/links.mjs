@@ -1,85 +1,68 @@
-const GITHUB_BLOB = "https://github.com/hszjj221/gg/blob/main/";
+import { statSync } from "node:fs";
+import { pages } from "../pages.mjs";
 
-// Rewrite relative links so pages generated from the repo still resolve.
-// Chinese docs are the site root. English docs live under /en/.
-export function rewriteHref(raw) {
-  const original = String(raw).trim();
-  if (original === "" || original.startsWith("#") || original.startsWith("//")) return original;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(original)) return original;
+const GITHUB = "https://github.com/hszjj221/gg/";
+const repositoryRoot = new URL("../../../", import.meta.url);
+const publishedRoutes = new Map(pages.map(({ src, dest }) => [
+  src,
+  `/${dest.replace(/(^|\/)index\.md$/, "$1").replace(/\.md$/, "")}`,
+]));
 
-  const hashAt = original.indexOf("#");
-  const hash = hashAt >= 0 ? original.slice(hashAt) : "";
-  let href = hashAt >= 0 ? original.slice(0, hashAt) : original;
-  while (href.startsWith("./") || href.startsWith("../")) {
-    href = href.startsWith("./") ? href.slice(2) : href.slice(3);
+export function rewriteHref(raw, source = "README.md") {
+  const href = raw.trim();
+  if (href === "" || /^[#/?]/.test(href) || /^[a-z][a-z0-9+.-]*:/i.test(href)) return href;
+
+  const suffixAt = href.search(/[?#]/);
+  const suffix = suffixAt === -1 ? "" : href.slice(suffixAt);
+  const target = new URL(suffixAt === -1 ? href : href.slice(0, suffixAt), new URL(source, repositoryRoot));
+  if (!target.pathname.startsWith(repositoryRoot.pathname)) {
+    throw new Error(`${source} links outside the repository: ${href}`);
   }
-  if (href === "") return hash || original;
+  const repoPath = target.pathname.slice(repositoryRoot.pathname.length);
+  const route = publishedRoutes.get(repoPath);
+  const entry = statSync(target, { throwIfNoEntry: false });
+  if (!entry) throw new Error(`${source} links to a missing repository path: ${href}`);
+  if (route !== undefined) return route + suffix;
 
-  if (href === "SECURITY.md" || href === "LICENSE" || href === "CONTRIBUTING.md" || href === "docs/demo.tape") {
-    return GITHUB_BLOB + href;
-  }
-  if (href === "README.zh-CN.md") return `/${hash}`;
-  if (href === "README.md") return `/en/${hash}`;
-
-  let match = href.match(/^(?:docs\/)?([A-Za-z0-9-]+)\.zh-CN\.md$/);
-  if (match) return `/${match[1]}${hash}`;
-  match = href.match(/^(?:docs\/)?([A-Za-z0-9-]+)\.md$/);
-  if (match) return `/en/${match[1]}${hash}`;
-  return original;
+  return `${GITHUB}${entry.isDirectory() ? "tree" : "blob"}/main/${repoPath}${suffix}`;
 }
 
-// Explicit <a id> anchors are how the usage guide and the Chinese architecture
-// page keep stable hashes. VitePress rejects other raw tags, so fold each
-// anchor onto the heading it introduces.
-export function hoistHtmlAnchors(text) {
+// Match code spans before links so literal examples bypass link validation.
+const inlineMarkdown = /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|(!?\[[^\]]*\])\(([^)\s]+)(\s+"[^"]*")?\)/g;
+
+export function rewriteMarkdown(text, source) {
   const lines = text.split("\n");
-  let fence = null;
   const out = [];
+  let fence = null;
   for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
-    const open = line.match(/^(\s*)(`{3,}|~{3,})/);
-    if (open) {
-      const marker = open[2][0];
-      fence = !fence ? marker : fence === marker ? null : fence;
+    let line = lines[i];
+    const boundary = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
+    if (fence) {
+      if (boundary?.[1].startsWith(fence) && boundary[2].trim() === "") fence = null;
       out.push(line);
       continue;
     }
-    if (!fence) {
-      const anchor = line.match(/^<a id="([A-Za-z0-9_-]+)"><\/a>\s*$/);
-      if (anchor) {
-        let next = i + 1;
-        while (next < lines.length && lines[next].trim() === "") next += 1;
-        const heading = lines[next] && lines[next].match(/^(#{1,6} .+)$/);
-        if (heading && !heading[1].includes("{#")) {
-          out.push(`${heading[1]} {#${anchor[1]}}`);
-          i = next;
-          continue;
-        }
-      }
+    if (boundary) {
+      fence = boundary[1];
+      out.push(line);
+      continue;
     }
-    out.push(line);
+
+    // Keep the explicit IDs used in published guides as VitePress heading IDs.
+    const anchor = line.match(/^<a id="([A-Za-z0-9_-]+)"><\/a>\s*$/);
+    if (anchor) {
+      let next = i + 1;
+      while (next < lines.length && lines[next].trim() === "") next += 1;
+      if (!/^#{1,6} .+/.test(lines[next] ?? "") || lines[next].includes("{#")) {
+        throw new Error(`${source} has an anchor without a matching heading: ${anchor[1]}`);
+      }
+      line = `${lines[next]} {#${anchor[1]}}`;
+      i = next;
+    }
+
+    out.push(line.replace(inlineMarkdown, (full, ticks, label, href, title = "") => {
+      return ticks ? full : `${label}(${rewriteHref(href, source)}${title})`;
+    }));
   }
   return out.join("\n");
-}
-
-export function rewriteMarkdown(text) {
-  const lines = text.split("\n");
-  let fence = null;
-  const rewritten = lines
-    .map((line) => {
-      const open = line.match(/^(\s*)(`{3,}|~{3,})/);
-      if (open) {
-        const marker = open[2][0];
-        if (!fence) fence = marker;
-        else if (fence === marker) fence = null;
-        return line;
-      }
-      if (fence) return line;
-      return line.replace(/(!?\[[^\]]*\])\(([^)\s]+)(\s+"[^"]*")?\)/g, (full, label, href, title = "") => {
-        const next = rewriteHref(href);
-        return `${label}(${next}${title || ""})`;
-      });
-    })
-    .join("\n");
-  return hoistHtmlAnchors(rewritten);
 }

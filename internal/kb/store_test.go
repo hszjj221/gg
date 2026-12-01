@@ -84,6 +84,29 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSaveIgnoresLegacyTemporaryPath(t *testing.T) {
+	kbDir := t.TempDir()
+	ix := testIndex()
+	legacyTemp := IndexPath(kbDir, ix.Name) + ".tmp"
+	if err := os.MkdirAll(legacyTemp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := ix.Save(kbDir); err != nil {
+		t.Fatalf("save with an occupied legacy temporary path: %v", err)
+	}
+	loaded, err := Load(kbDir, ix.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Chunks) != 3 || loaded.Chunks[1].Source != "b.md" {
+		t.Fatalf("loaded index chunks = %+v", loaded.Chunks)
+	}
+	info, err := os.Stat(legacyTemp)
+	if err != nil || !info.IsDir() {
+		t.Fatalf("legacy path changed: %v, %v", info, err)
+	}
+}
+
 func TestSaveRestrictivePermissions(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix permission bits are not enforced on Windows")
@@ -203,4 +226,22 @@ func (f *fakeEmbedder) Embed(_ context.Context, texts []string) ([][]float32, er
 		out[i] = v
 	}
 	return out, nil
+}
+
+func TestIndexMatchesEndpoint(t *testing.T) {
+	cases := []struct {
+		recorded, configured string
+		want                 bool
+	}{
+		{"https://x/v1", "https://x/v1", true},
+		{"https://x/v1/", "https://x/v1", true},
+		{"https://x/v1", "https://y/v1", false},
+		{"", "https://chat.example.test/v1", true},
+	}
+	for _, c := range cases {
+		ix := Index{EmbedBaseURL: c.recorded}
+		if got := ix.MatchesEndpoint(c.configured); got != c.want {
+			t.Errorf("recorded %q and configured %q match = %t, want %t", c.recorded, c.configured, got, c.want)
+		}
+	}
 }

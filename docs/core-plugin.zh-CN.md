@@ -14,7 +14,7 @@
 
 - **Connectors**：Google 已作为 C1 试点通过 SPI 注册；OAuth/API 代码仍在 `internal/connector/google`。
 - **Browser** 与 **media**：C3 通过 `app` 适配器注册专属 ToolProvider；实现和工具包装仍留在原包。
-- **Telegram channel** 与 **proactive 投递策略**：C3 复用 daemon 的 Telegram 工厂，并增加 app 侧 proactive 策略工厂。通用 channel/policy SPI 延后。
+- **Telegram channel** 与 **proactive 投递策略**：Daemon 持有 Telegram 工厂，CLI 和定时调度直接使用 proactive 策略。通用 channel/policy SPI 延后。
 - **Artifact/library**：仅在缩小二进制成为具体需求后，作为更后期的可选拆分。单靠启用列表无法移除已链接的代码。
 
 C0 列出候选；C1 将 SPI 保留在 `app`，避免搬迁共享宿主依赖。C3 扩展注册接口，不搬迁实现包。任何阶段都不授权批量移动目录。
@@ -87,9 +87,9 @@ C1 在 [`app/plugin.go`](../internal/app/plugin.go) 定义源码级 SPI，将 `T
 
 [`newTelegramChannel`](../internal/daemon/telegram.go) 已提供最小 channel 工厂，C3 保留并明确该接口，不增加重复包装。它将宿主配置、共享 runtime、logger、allowlist 和可选语音客户端传给 `telegram.New`，再将 bot 适配为 daemon `Channel`。Core 仍先构建所有已配置 channel 再启动任何一个；构建错误使启动失败，运行时错误/panic 由统一监督处理，取消和 worker 等待仍归 Core。Telegram 的 bot、update/语音处理、存储路径和审批路径不变。
 
-[`app.NewProactivePolicy`](../internal/app/proactiveplugin.go) 为 CLI demo 构建并校验既有具体类型 `proactive.Policy`。策略决策仍在 `internal/proactive`；CLI flag 解析、本地输出/候选存储和既有 approver 仍由宿主负责。构建不增加 I/O 或后台工作。Coding 保持静默；personal 的 quiet hours、候选笔记、零通知，以及无人工或 grant 时拒绝草稿/发送的行为不变。
+C3 引入了 app 侧的 proactive 工厂。现在 CLI 在调用处直接构建和校验 [`proactive.Policy`](../internal/proactive/policy.go)。Demo 和 digest 通过 [`CheckApprovalBrakes`](../internal/proactive/brakes.go) 共用 Gmail 审批样例检查，各自持有应答和输出策略。本地摘要由 CLI 或定时调度入口调用。
 
-本次仅落地 ToolProvider 适配器和具体 channel/policy 工厂接口。通用 Channel/Policy SPI、更广泛的依赖倒置、包搬迁及 artifact/library 提取延后；本 PR 无需这些工作即可明确归属。不新增 profile 默认值、真实触发器、安装器或第三方 channel 市场。C4 仍为后续工作。
+通用 Channel/Policy SPI、更广泛的依赖倒置、包搬迁及 artifact/library 提取仍待后续决策。C4 涵盖后续外部生态工作。
 
 ## Profile 与 coding 兼容性
 
@@ -126,7 +126,7 @@ Personal 的审批默认值仍为 `on-request`，仍拒绝 yolo，省略 Gmail `
 | 顶层包 | 分类 | 归属 / 后续边界 |
 | --- | --- | --- |
 | `internal/agent` | Core | Agent/provider/tool 契约、主循环、执行、审批请求与后果路由。 |
-| `internal/app` | Core | Session 用例、run、提示词组装、Registry 宿主、资源归属及共享授权接入；Google/browser/media 注册适配器和 proactive 工厂委托既有实现。 |
+| `internal/app` | Core | Session 用例、run、提示词组装、Registry 宿主、资源归属及共享授权接入；Google/browser/media 注册适配器委托既有实现。 |
 | `internal/artifact` | First-party plugin (candidate) | 仅在二进制体积需求成立后，可选拆分版本化产出物和发布支持；保留发布一致性与存储行为。 |
 | `internal/bootstrap` | Core | CLI 与 daemon 共用的依赖构造。 |
 | `internal/browser` | First-party plugin (candidate) | Chromium/CDP 实现；C3 注册位于 `app/browserplugin.go`，保留导航审批和现有 SSRF 边界。 |
@@ -142,7 +142,7 @@ Personal 的审批默认值仍为 `on-request`，仍拒绝 yolo，省略 Gmail `
 | `internal/mcp` | Adapter/surface | 外部 MCP 连接、schema 与工具桥；仍必须接受 Core 审批。 |
 | `internal/media` | First-party plugin (candidate) | 图像/语音/转写客户端和实现；C3 注册位于 `app/mediaplugin.go`。 |
 | `internal/memory` | Core | Memory 存储契约、scope、迁移、权限与检索。 |
-| `internal/proactive` | First-party plugin (candidate) | 本地投递策略，通过 C3 的 `app.NewProactivePolicy` 构建；不能授予权限或替换 memory 写入门禁。 |
+| `internal/proactive` | First-party plugin (candidate) | 本地投递策略及 demo/digest 共用的审批样例检查。 |
 | `internal/provider` | Adapter/surface | 模型 provider 工厂与子包协议客户端；`agent.Provider` 和主循环语义仍是 Core 契约。 |
 | `internal/runlog` | Core | 共享的结构化日志与 run context。 |
 | `internal/scheduler` | Core | 任务定义、持久化存储、触发循环，以及无人值守执行/审批契约。 |
@@ -155,7 +155,7 @@ Personal 的审批默认值仍为 `on-request`，仍拒绝 yolo，省略 Gmail `
 | `internal/userprofile` | Core | `USER.md` 解析、渲染与存储契约。 |
 | `internal/workspace` | Core | Workspace 身份、根目录、Registry 与项目指令查找。 |
 
-此表保留 C0 包分类，注册进度更新至 C3；它不是目录搬迁列表。Google 使用 Connector SPI，browser/media 使用 ToolProvider 适配器，Telegram/proactive 使用具体工厂。`app`、`daemon` 和 `tools` 仍直接 import 实现；C3 不声称完成依赖倒置。
+此表保留 C0 包分类，注册进度更新至 C3；它不是目录搬迁列表。Google 使用 Connector SPI，browser/media 使用 ToolProvider 适配器，Telegram 使用具体工厂，proactive 直接使用具体策略。`app`、`daemon` 和 `tools` 仍直接 import 实现；C3 不声称完成依赖倒置。
 
 ## 分阶段交付与验收
 

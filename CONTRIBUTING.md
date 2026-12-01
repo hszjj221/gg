@@ -7,6 +7,7 @@ Thanks for helping improve `gg`.
 Requirements:
 
 - Go 1.26 or newer
+- Node 24 for the Web, Electron, and documentation builds
 - An OpenAI-compatible API key for manual smoke tests
 
 Run the local checks before sending a pull request:
@@ -16,9 +17,24 @@ make check   # gofmt + go vet + go test ./...
 go run ./cmd/gg --help
 ```
 
+Run the Web and Electron checks from `ui/`.
+
+```bash
+npm ci
+npm run typecheck
+npm test
+npm run build:web
+npm run build:daemon
+npm run test:contract
+```
+
+Run `npm ci` and `npm run build` from `website/docs/` to check and build the published documentation.
+
 ## Pull Requests
 
 Keep pull requests small and focused. Include tests for behavior changes, and update `README.md` when user-facing behavior changes.
+
+For ongoing architecture work, see the [architecture governance ledger](docs/architecture-governance/README.md).
 
 ## Documentation
 

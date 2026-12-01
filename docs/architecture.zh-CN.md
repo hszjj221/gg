@@ -2,7 +2,7 @@
 
 `gg` 把产品行为收敛到可复用的 Go 核心里，每个界面都只是适配器。CLI、Web、Electron 客户端因此共享会话语义、并发规则、审批处理和工具执行。
 
-[Core + 第一方插件方案](core-plugin.zh-CN.md)记录已落地的 C0–C3 阶段：归属文档（C0）、Registry 与 Tool/Connector SPI 及 Google 试点（C1）、profile 启用列表（C2），以及仓库内 browser/media 适配器与 Telegram/proactive 工厂（C3）。Go Core 保留审批/存储/协议不变量与 coding 默认值；第一方插件继续静态链接，第三方能力继续 MCP-first。通用 Channel/Policy SPI 与 C4 外部生态仍延后，需要新的项目决策。
+[Core + 第一方插件方案](core-plugin.zh-CN.md)记录已落地的 C0–C3 阶段：归属文档（C0）、Registry 与 Tool/Connector SPI 及 Google 试点（C1）、profile 启用列表（C2），以及仓库内 browser/media 适配器及 Telegram 和 proactive 投递边界（C3）。Go Core 保留审批/存储/协议不变量与 coding 默认值；第一方插件继续静态链接，第三方能力继续 MCP-first。通用 Channel/Policy SPI 与 C4 外部生态仍延后，需要新的项目决策。
 
 ```mermaid
 flowchart LR
@@ -29,13 +29,14 @@ flowchart LR
 | `internal/transport/stdio` | 面向本地子进程的并发换行分隔 JSON-RPC。 |
 | `internal/transport/httpapi` | Bearer 保护的 RPC + 可回放的 SSE 事件，供浏览器部署。 |
 | `internal/daemon` 与 `cmd/ggd` | 配置、provider、仓库、工作区、传输层的组装根。 |
+| `internal/daemon/instance` | 以 `ggd.pid` 锁维护本地通道所有权，由 daemon 启动和 CLI 存活探测共用。 |
 | `internal/cliapp` | 只做 CLI 组装（一次性 prompt、按行交互、管理命令）。业务行为委托给 `app.Service`。 |
 | `internal/userprofile` | 用户画像（`~/.gg/USER.md`）：加载、解析、渲染 "who you are" 系统块。 |
 | `internal/memory` | 结构化记忆存储（`~/.gg/memory/`）：精选 `MEMORY.md`、日常日志 `YYYY-MM-DD.md`、`people/` 和 `groups/` 笔记、旧版 `memory.md` 迁移、日常日志裁剪、关键词检索。 |
 | `internal/scheduler` | Cron/单次任务定义、文件锁保护的 JSON 存储（`~/.gg/scheduler/`）、触发循环、无人值守审批策略。daemon 提供 `Executor`；核心除了 approver 类型外绝不 import agent 运行时。 |
 | `internal/artifact` | 版本化的 agent 产出物：`~/.gg/artifacts/<id>/` 放 `artifact.json` 加不可变的 `v1.md`、`v2.md`……创建/版本/发布/删除；支持 markdown 和 HTML 类型；owner-only 权限（文件 0600、目录 0700）。版本分配和发布标记用 `artifacts.lock` 上的 flock 串行化。 |
 | `internal/library` | 用户的精选文件集（`~/.gg/library/`）：扁平文件 + `index.json`（`id`、`name`、`source`、`size`、`added_at`）。接受上传（`Add`）和内存内容（`AddBytes`，artifact 发布时用）。修改用 `library.lock` 上的 flock 串行化；`index.json` 是保留名，冲突检测大小写不敏感。 |
-| `internal/filelock` | 跨进程独占文件锁（flock），供 artifact 和 library 存储共用；不支持 flock 的平台显式报错。 |
+| `internal/filelock` | 跨进程独占文件锁（flock），支持存储用的阻塞锁、daemon 实例用的非阻塞锁；不支持 flock 的平台显式报错。 |
 | `internal/connector` | 第三方连接框架：OAuth 2.0 授权码流程（localhost 回调 + PKCE，`state` 防 CSRF）、token 持久化（`~/.gg/connectors/<name>.json`，0600，flock 串行化）、按需刷新。 |
 | `internal/connector/google` | 第一个 provider：Gmail（搜索/读/发）和 Google Calendar（查/建）走纯 `net/http`；自动刷新 transport，401 重试一次。Scope：`gmail.readonly` + `gmail.send` + `calendar.events`。 |
 | `internal/tools` | 内置 agent 工具实现，包括电脑操作工具（`computer.go` 加各 OS 后端 `computer_linux.go` / `computer_darwin.go`；Windows 和其他 Unix 用 unsupported stub）。信任边界：工具跑在用户自己的 OS 权限下——任何写操作或外部副作用都必须实现 `agent.ApprovalDescriber`，让每次调用都过审批流水线。 |
@@ -84,7 +85,7 @@ CLI `--profile personal` 设置 `Config.Profile`，选择个人身份、默认 `
 1. **存储**：`~/.gg/scheduler/jobs.json`（任务定义，rename 原子写）和 `runs.jsonl`（append-only 运行日志，每行一个 JSON）。所有 `jobs.json` 的读-改-写都用 `jobs.lock` 上的 `flock` 串行化（仅 Linux/macOS），CLI 和 daemon 可以并发改任务。纯读走 `View`，绝不重写文件。状态文件 owner-only（`0600`，目录 `0700`），和会话、记忆持久化一致。
 2. **循环**：daemon 在后台跑 `Scheduler.Run(ctx)`（`ggd --no-scheduler` 关掉）。等下一次触发的等待上限 30s，循环睡觉时 CLI 新增/恢复的任务能及时被捡起。每次 tick 先把到期任务的持久化 `NextRun` 往前推，再派发 goroutine，所以长任务不会让循环在同一次触发上打转；上一轮还没跑完又到触发时间的，记一次 "skipped" 并同样推进 `NextRun`。每个任务还有内存级 guard 防止重叠执行。瞬时的存储错误（包括启动时 reconcile 失败）报到 daemon 的 stderr 并重试，不杀循环。
 3. **执行**：每次触发在一个新会话（`scheduler/<name>-<timestamp>`）里跑一轮 agent，经 `app.Runtime.StartTurnWithApprover`，可审计、可恢复。任务的 `Timeout`（默认 10m）约束这一轮。任务记录创建时的工作区目录；daemon 只触发工作区和自己一致的任务（工作区跟踪之前建的任务，值为空，哪里都触发）。
-4. **审批策略**：`scheduler.UnattendedApprover` 默认拒绝所有走 approval 的工具；建任务时加 `--allow-all` 才放行。危险 shell 命令即使加了 `--allow-all` 也会被拒绝。这里是显式注入——scheduler 绝不依赖 nil approver（runner 会把 nil 当"全放行"）。
+4. **审批策略。** 定时任务显式使用 `scheduler.UnattendedApprover`。 `--allow-all` 仅允许普通审批动作。Dangerous 和 confirm 风险仍须人工确认，明确 E/M/U 继续遵守共享的人工确认或常驻授权策略。
 5. **重启语义**：cron 任务从当前时间重新排（错过的触发不补）；从没跑过、已过期的单次任务在 daemon 启动时补跑一次。daemon 写 `~/.gg/ggd.pid`，没 daemon 活着时 `gg job add` 会警告。
 
 ## Daemon 通道与监管
@@ -198,7 +199,7 @@ Skills（`internal/skills`）是第三层扩展：markdown playbook，从项目 
 
 ## 安全模型
 
-工具以当前用户的权限运行。写操作和其他副作用要过审批。agent runner 里的 nil approver 不再表示放行：它会退回 `agent.DefaultApprover`，没有人能应答时拒绝 `dangerous` 和 `confirm` 风险，普通调用和只读调用仍然执行。CLI 会显式传入 approver；`--approval auto` 不再使用 nil approver。
+工具以当前用户的权限运行。写操作和其他副作用要过审批。未传入审批器时，agent runner 使用 `agent.DefaultApprover`。它允许普通和只读调用，拒绝明确 E/M/U、dangerous、confirm 风险或未知风险。CLI 的每种模式都提供自己的审批器。
 
 ### 审批模式
 
@@ -261,7 +262,7 @@ Web 和桌面客户端继续用 daemon 的 `runApprover`：界面上询问，没
 
 每个 PR 都要带着绿色 CI 来、保持可 review：
 
-- **CI**：6 个 check（ubuntu-latest 和 macos-latest 的 Go、Web、Electron）必须过；`go vet ./...` 在 CI 跑，必须干净。
+- **CI。** Ubuntu 与 macOS 使用 `make check` 检查 Go。Web/Electron 与文档站分别构建和验证。
 - **Race**：`internal/...` 全部跑 `go test -race`（CI 在 Linux 跑）。
 - **格式**：`gofmt -l` 干净。push 前本地跑 `make check`——它跑格式、vet 和全量测试。
 - **新包**：接口先行、核心路径单测、类型化错误、导出符号写 doc 注释。

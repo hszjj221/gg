@@ -5,9 +5,23 @@
 package filelock
 
 import (
+	"errors"
 	"fmt"
 	"os"
 )
+
+// ErrBusy reports that another open file holds the lock.
+var ErrBusy = errors.New("file lock is already held")
+
+// ErrUnsupported reports that the platform lacks flock support.
+var ErrUnsupported = errors.New("file locking is not supported on this platform")
+
+// TryLock takes an exclusive flock on an open file without waiting. It
+// returns ErrBusy on contention. The caller owns the file and must close it
+// to release the lock.
+func TryLock(f *os.File) error {
+	return flock(f, true)
+}
 
 // Lock takes an exclusive lock on path (created when missing) and returns
 // an unlock function. The caller must call unlock exactly once.
@@ -16,12 +30,11 @@ func Lock(path string) (unlock func(), err error) {
 	if err != nil {
 		return nil, fmt.Errorf("open lock file: %w", err)
 	}
-	if err := lockFile(f); err != nil {
+	if err := flock(f, false); err != nil {
 		f.Close()
 		return nil, fmt.Errorf("acquire file lock: %w", err)
 	}
 	return func() {
-		_ = unlockFile(f)
 		f.Close()
 	}, nil
 }

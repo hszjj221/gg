@@ -11,6 +11,7 @@ import (
 	"github.com/hszjj221/gg/internal/agent"
 	"github.com/hszjj221/gg/internal/cli"
 	"github.com/hszjj221/gg/internal/config"
+	"github.com/hszjj221/gg/internal/daemon/instance"
 	"github.com/hszjj221/gg/internal/scheduler"
 	"github.com/hszjj221/gg/internal/workspace"
 )
@@ -116,6 +117,27 @@ func TestJobProactiveDigest(t *testing.T) {
 				t.Fatalf("digest created session directory: %v", err)
 			}
 		})
+	}
+}
+
+func TestJobAddWarnsOnlyWithoutDaemonInstance(t *testing.T) {
+	for _, alive := range []bool{false, true} {
+		var stdout, stderr strings.Builder
+		opts := jobTestOptions(t.TempDir(), &stdout, &stderr)
+		if alive {
+			release, err := instance.Acquire(opts.HomeDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(release)
+		}
+		code := Run(context.Background(), []string{"job", "add", "--in", "30m", "--name", "drink", "remind me"}, opts)
+		if code != 0 {
+			t.Fatalf("job add exit = %d: %s", code, &stderr)
+		}
+		if warned := strings.Contains(stderr.String(), "ggd is not running"); warned != !alive {
+			t.Fatalf("daemon alive = %t, stderr = %q", alive, &stderr)
+		}
 	}
 }
 
